@@ -1,0 +1,124 @@
+"""End-to-end automated pytest suite for SafetySandbox, Cross-Adapter Harness, and Real2Sim."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import numpy as np
+import pytest
+
+from src.adapters import BUILTIN_TASKS, KinematicMockAdapter, MuJoCoTabletopAdapter
+from src.harness import (
+    MultimodalLLMClient,
+    RobotAgentHarness,
+    SafetySandbox,
+    SkillLibrary,
+    WorkspaceBounds,
+)
+from src.real2sim import (
+    DigitalCousinGenerator,
+    PhysicsCalibrator,
+    Real2SimPerceptionPipeline,
+    export_openusd_usda,
+)
+
+
+def test_static_ast_sandbox_blocks_dangerous_code():
+    sandbox = SafetySandbox()
+    for bad_code in [
+        "import os\nos.system('whoami')",
+        "import subprocess\nsubprocess.Popen(['echo'])",
+        "eval('1+1')",
+        "open('secret.txt', 'w')",
+        "x = ().__class__.__bases__",
+    ]:
+        report = sandbox.audit_code_static(bad_code)
+        assert not report.passed, f"Expected AST audit to reject: {bad_code}"
+
+
+def test_runtime_workspace_boundary_interception():
+    adapter = KinematicMockAdapter()
+    sandbox = SafetySandbox(WorkspaceBounds(z_min=0.025))
+    code = "robot.move_to_pose([0.0, 0.0, 0.005])"
+    static_report, err, _ = sandbox.execute(code, adapter)
+    assert static_report.passed
+    assert err is not None and "WorkspaceBoundaryError" in err
+
+
+@pytest.mark.parametrize("adapter_cls", [KinematicMockAdapter, MuJoCoTabletopAdapter])
+def test_creation_audit_self_correction_and_skill_reuse(adapter_cls, tmp_path: Path):
+    adapter = adapter_cls()
+    skills = SkillLibrary(tmp_path / "skills.json")
+    llm = MultimodalLLMClient(mock_mode=True, simulate_audit_recovery=True)
+    harness = RobotAgentHarness(
+        adapter=adapter,
+        llm_client=llm,
+        sandbox=SafetySandbox(),
+        skill_library=skills,
+        max_retries=3,
+    )
+
+    # Cold start: attempt 1 intercepted by workspace boundary, attempt 2 self-corrects & succeeds
+    task = BUILTIN_TASKS["pick_and_place"]
+    r1 = harness.run_task(task, seed=0)
+    assert r1["success"] is True
+    assert r1["attempts"] == 2
+    assert r1["audit_interceptions"] == 1
+    assert skills.get("manip_pick_and_place") is not None
+
+    # Warm start: retrieves distilled skill & succeeds on attempt 1
+    r2 = harness.run_task(task, seed=1)
+    assert r2["success"] is True
+    assert r2["attempts"] == 1
+    assert r2["used_skill"] == "manip_pick_and_place"
+    adapter.close()
+
+
+def test_real2sim_perception_usd_and_calibration(tmp_path: Path):
+    import mujoco
+
+    adapter = MuJoCoTabletopAdapter(record_video=False)
+    adapter.reset("pick_and_place", seed=0)
+    rgb, depth = adapter.get_rgb_depth(640, 480)
+    cam_id = mujoco.mj_name2id(adapter.model, mujoco.mjtObj.mjOBJ_CAMERA, "front_cam")
+    cam_pos = adapter.data.cam_xpos[cam_id].copy()
+    cam_rot = adapter.data.cam_xmat[cam_id].reshape(3, 3).copy()
+    fovy = float(adapter.model.cam_fovy[cam_id])
+    gt = adapter.get_scene_objects()
+    adapter.close()
+
+    perception = Real2SimPerceptionPipeline()
+    objs, _ = perception.estimate_objects_6d(rgb, depth, cam_pos, cam_rot, fovy)
+    names = {o.name for o in objs}
+    assert {"red_cube", "blue_cube", "green_pad"}.issubset(names)
+
+    for obj in objs:
+        err = np.linalg.norm(np.array(obj.position_3d) - np.array(gt[obj.name].position))
+        assert err < 0.035, f"3D pose error too large for {obj.name}: {err:.4f}m"
+
+    # Physics calibration must dramatically reduce Sim-vs-Real trajectory RMSE
+    cal = PhysicsCalibrator()
+    report, _ = cal.calibrate(
+        true_params={"mass": 0.42, "friction": 0.28, "damping": 0.08},
+        initial_guess={"mass": 0.95, "friction": 0.72, "damping": 0.35},
+        bounds={"mass": [0.10, 1.50], "friction": [0.05, 1.00], "damping": [0.005, 0.60]},
+    )
+    assert report.error_reduction_pct > 85.0
+    assert report.calibrated_rmse_m < 0.01
+
+    # Export OpenUSD .usda and verify valid syntax markers
+    usda = export_openusd_usda(objs, report.calibrated_params, tmp_path / "scene.usda")
+    content = usda.read_text(encoding="utf-8")
+    assert content.startswith("#usda 1.0")
+    assert "PhysicsRigidBodyAPI" in content
+
+    # Digital cousins generation passes physical collision audit
+    dc = DigitalCousinGenerator()
+    manifest = dc.generate_and_render_grid(
+        objs,
+        report.calibrated_params,
+        out_dir=tmp_path / "cousins",
+        grid_image_path=tmp_path / "grid.png",
+        num_variants=3,
+    )
+    assert len(manifest) == 4
+    assert all(item["physics_audit"]["passed"] for item in manifest)

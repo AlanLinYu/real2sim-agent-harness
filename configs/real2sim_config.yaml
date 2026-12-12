@@ -1,0 +1,35 @@
+# Real2Sim & Digital Cousins Pipeline Configuration
+camera:
+  width: 640
+  height: 480
+  fovy_deg: 45.0
+  pos: [0.0, -0.78, 0.56]
+  lookat: [0.0, 0.02, 0.05]
+
+calibration:
+  # Ground-truth hidden physics used by the "Real" environment simulator
+  true_physics:
+    mass: 0.42
+    friction: 0.28
+    damping: 0.08
+  # Deliberately miscalibrated initial simulation guess
+  initial_guess:
+    mass: 0.95
+    friction: 0.72
+    damping: 0.35
+  # Parameter search bounds
+  bounds:
+    mass: [0.10, 1.50]
+    friction: [0.05, 1.00]
+    damping: [0.005, 0.60]
+  push_force_x: 1.85
+  push_duration_sec: 0.35
+  rollout_duration_sec: 1.40
+
+digital_cousins:
+  num_variants: 5
+  seed: 42
+  min_object_clearance: 0.095
+  table_bounds:
+    x: [-0.24, 0.24]
+    y: [-0.16, 0.16]

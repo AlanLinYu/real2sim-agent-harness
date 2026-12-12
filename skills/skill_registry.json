@@ -1,0 +1,74 @@
+{
+  "version": "1.0",
+  "count": 3,
+  "skills": [
+    {
+      "skill_id": "manip_pick_and_place",
+      "name": "Manipulation Skill: pick_and_place",
+      "category": "manipulation",
+      "description": "Pick up the red_cube and place it neatly on the green_pad.",
+      "tags": [
+        "manipulation",
+        "pick_and_place",
+        "red_cube",
+        "verified"
+      ],
+      "code_or_config": "# Verified zero-shot pick-and-place policy (adapter-agnostic)\ntgt = robot.get_object_position(\"red_cube\")\ngoal = robot.get_object_position(\"green_pad\")\ntgt_size = robot.get_object_size(\"red_cube\")\n\ngrasp_z = max(0.032, tgt[2])\nplace_z = max(0.045, goal[2] + tgt_size[2] * 0.55)\n\nrobot.open_gripper()\nrobot.move_to_pose([tgt[0], tgt[1], 0.18], speed=0.6)\nrobot.move_to_pose([tgt[0], tgt[1], grasp_z], speed=0.4)\nrobot.close_gripper(force=38.0)\nrobot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.5)\nrobot.move_to_pose([goal[0], goal[1], 0.20], speed=0.5)\nrobot.move_to_pose([goal[0], goal[1], place_z], speed=0.35)\nrobot.open_gripper()\nrobot.move_to_pose([goal[0], goal[1], 0.22], speed=0.6)",
+      "verified_metrics": {
+        "adapter": "mujoco_tabletop",
+        "attempts_needed": 2,
+        "physics_audit": {
+          "num_contacts": 8,
+          "max_penetration_m": 4e-05,
+          "max_object_speed_mps": 0.0,
+          "out_of_table_objects": []
+        }
+      },
+      "created_at": "2026-12-12T12:29:01.089628+00:00"
+    },
+    {
+      "skill_id": "manip_obstacle_clear",
+      "name": "Manipulation Skill: obstacle_clear",
+      "category": "manipulation",
+      "description": "First clear the yellow_obstacle away from the workspace corridor, then move red_cube onto green_pad.",
+      "tags": [
+        "manipulation",
+        "obstacle_clear",
+        "red_cube",
+        "verified"
+      ],
+      "code_or_config": "# Verified multi-step reasoning policy: clear yellow obstacle first, then relocate target\nobs = robot.get_object_position(\"yellow_obstacle\")\ntgt = robot.get_object_position(\"red_cube\")\ngoal = robot.get_object_position(\"green_pad\")\ntgt_sz = robot.get_object_size(\"red_cube\")\n\n# Step 1: Move blocking obstacle out of the target corridor\nrobot.open_gripper()\nrobot.move_to_pose([obs[0], obs[1], 0.18], speed=0.6)\nrobot.move_to_pose([obs[0], obs[1], max(0.032, obs[2])], speed=0.4)\nrobot.close_gripper(force=36.0)\nrobot.move_to_pose([obs[0], obs[1], 0.20], speed=0.55)\nrobot.move_to_pose([-0.22, 0.16, 0.20], speed=0.55)\nrobot.move_to_pose([-0.22, 0.16, 0.045], speed=0.4)\nrobot.open_gripper()\nrobot.move_to_pose([-0.22, 0.16, 0.20], speed=0.6)\n\n# Step 2: Pick target cube and place onto green goal pad\nrobot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.6)\nrobot.move_to_pose([tgt[0], tgt[1], max(0.032, tgt[2])], speed=0.4)\nrobot.close_gripper(force=38.0)\nrobot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.5)\nrobot.move_to_pose([goal[0], goal[1], 0.20], speed=0.5)\nrobot.move_to_pose([goal[0], goal[1], max(0.045, goal[2] + tgt_sz[2] * 0.55)], speed=0.35)\nrobot.open_gripper()\nrobot.move_to_pose([goal[0], goal[1], 0.22], speed=0.6)",
+      "verified_metrics": {
+        "adapter": "mujoco_tabletop",
+        "attempts_needed": 2,
+        "physics_audit": {
+          "num_contacts": 8,
+          "max_penetration_m": 4e-05,
+          "max_object_speed_mps": 0.0,
+          "out_of_table_objects": []
+        }
+      },
+      "created_at": "2026-12-12T12:29:08.748769+00:00"
+    },
+    {
+      "skill_id": "real2sim_tabletop_calibrated",
+      "name": "Real2Sim Tabletop Digital Twin & Physics SysID",
+      "category": "real2sim",
+      "description": "End-to-end RGB-D segmentation, 6D pose estimation, Powell physics calibration, OpenUSD export, and audited Digital Cousins generation.",
+      "tags": [
+        "digital_cousins",
+        "openusd",
+        "physics_calibration",
+        "real2sim",
+        "tabletop"
+      ],
+      "code_or_config": "{\n  \"pipeline\": [\n    \"rgb_d_capture\",\n    \"segmentation\",\n    \"depth_backproj_6d\",\n    \"powell_physics_sysid\",\n    \"openusd_export\",\n    \"digital_cousins\"\n  ],\n  \"calibrated_physics\": {\n    \"mass\": 0.4615,\n    \"friction\": 0.2442,\n    \"damping\": 0.0987\n  },\n  \"pose_errors_cm\": {\n    \"red_cube\": 0.4,\n    \"blue_cube\": 0.49,\n    \"green_pad\": 0.46\n  },\n  \"cousins_audit_pass_rate\": \"6/6\"\n}",
+      "verified_metrics": {
+        "rmse_reduction_pct": 98.55,
+        "mean_pose_error_cm": 0.45,
+        "cousins_passed": 6
+      },
+      "created_at": "2026-12-12T12:30:12.237970+00:00"
+    }
+  ]
+}
