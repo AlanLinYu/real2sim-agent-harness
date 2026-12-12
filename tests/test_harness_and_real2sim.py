@@ -11,6 +11,8 @@ from src.harness import (
     MultimodalLLMClient,
     RobotAgentHarness,
     SafetySandbox,
+    SceneAuditor,
+    SceneCreationHarness,
     SkillLibrary,
     WorkspaceBounds,
 )
@@ -18,8 +20,10 @@ from src.real2sim import (
     DigitalCousinGenerator,
     PhysicsCalibrator,
     Real2SimPerceptionPipeline,
+    VideoObjectTracker,
     export_openusd_usda,
 )
+from scripts.eval_benchmark import bootstrap_ci
 
 
 def test_static_ast_sandbox_blocks_dangerous_code():
@@ -122,3 +126,33 @@ def test_real2sim_perception_usd_and_calibration(tmp_path: Path):
     )
     assert len(manifest) == 4
     assert all(item["physics_audit"]["passed"] for item in manifest)
+
+
+def test_video2sim_vision_tracking_and_visual_iou_gain(tmp_path: Path):
+    tracker = VideoObjectTracker(push_force_x=2.05, push_duration_sec=0.35, rollout_duration_sec=1.20, frame_stride=6)
+    report = tracker.run_video2sim_calibration(
+        true_params={"mass": 0.42, "friction": 0.28, "damping": 0.08},
+        initial_guess={"mass": 0.95, "friction": 0.72, "damping": 0.35},
+        bounds={"mass": [0.10, 1.50], "friction": [0.05, 1.00], "damping": [0.005, 0.60]},
+        side_by_side_gif_path=tmp_path / "sbs.gif",
+    )
+    assert report.vision_tracking_rmse_mm < 10.0
+    assert report.rmse_reduction_pct > 85.0
+    assert report.after_mean_mask_iou > 0.80
+    assert report.after_mean_mask_iou > report.before_mean_mask_iou + 0.40
+    assert (tmp_path / "sbs.gif").exists()
+
+
+def test_gym_anything_scene_creation_audit_loop(tmp_path: Path):
+    harness = SceneCreationHarness(SceneAuditor(WorkspaceBounds()))
+    result = harness.run_creation_audit_loop(figure_out_path=tmp_path / "audit.png")
+    assert result["initial_gates_passed"] != "5/5"
+    assert result["final_gates_passed"] == "5/5"
+    assert result["passed"] is True
+    assert (tmp_path / "audit.png").exists()
+
+
+def test_bootstrap_ci_bounds():
+    mean, lo, hi = bootstrap_ci([0.0, 100.0, 100.0, 100.0, 0.0], n_resamples=500, seed=0)
+    assert abs(mean - 60.0) < 1e-6
+    assert 0.0 <= lo <= mean <= hi <= 100.0

@@ -11,6 +11,7 @@ from .safety_sandbox import SafetySandbox, SafetyViolationError, WorkspaceBounds
 from .skill_library import SkillLibrary
 from .llm_client import MultimodalLLMClient
 from .agent_loop import RobotAgentHarness
+from .scene_auditor import SceneAuditor, SceneCreationHarness
 
 __all__ = [
     "AuditFinding",
@@ -26,4 +27,6 @@ __all__ = [
     "SkillLibrary",
     "MultimodalLLMClient",
     "RobotAgentHarness",
+    "SceneAuditor",
+    "SceneCreationHarness",
 ]

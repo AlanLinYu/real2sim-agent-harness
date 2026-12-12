@@ -6,13 +6,15 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![MuJoCo 3.x](https://img.shields.io/badge/Physics-MuJoCo%203.x-0EA5E9)](https://mujoco.org/)
 [![OpenUSD](https://img.shields.io/badge/Scene-OpenUSD%20(.usda)-76B900)](https://openusd.org/)
-[![Tests](https://img.shields.io/badge/pytest-5%2F5%20passed-059669)](#6-自动化测试)
+[![Tests](https://img.shields.io/badge/pytest-8%2F8%20passed-059669)](#6-自动化测试)
+[![CI](https://img.shields.io/badge/GitHub%20Actions-CI%20Ready-2563EB?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 
-本项目是一个可在普通笔记本 CPU 上开箱即跑、100% 真实物理仿真的开源原型工程，完整实现了具身智能 Agent 工程中的三大核心闭环：
+本项目是一个可在普通笔记本 CPU 上开箱即跑、100% 真实物理仿真的开源原型工程，完整实现了具身智能 Agent 工程中的四大核心闭环：
 
 1. **Robot Agent Harness（零样本代码控制 + 三层安全审计闭环）**：多模态大模型（OpenAI 兼容协议，支持离线 `--mock-llm` 演示）直接生成 Python 控制代码指挥机械臂，经 **AST 静态安全审查 → 运行时三维工作空间限幅 → 仿真后物理健康审计（穿透/速度/掉落）** 自动拦截异常并反馈自修复；通过抽象 `BaseSimAdapter`，**上层 Agent 零代码改动即可跨 `MuJoCo` 与 `KinematicMock`（及真机模板）运行**。
-2. **Real2Sim 视觉感知、闭环物理校准与数字表亲扩增**：从标定 RGB-D 观测出发，完成目标分割、桌面 3D ROI 过滤、相机反投影 3D 点云重建与 6D 位姿估计（**平均质心误差 4.5 mm**）；通过对比真实与仿真推动轨迹自动校准**质量 / 库仑摩擦系数 / 阻尼**（**轨迹 RMSE 降低 98.5%**）；自动导出标准 **OpenUSD (`.usda`) + OBJ + MJCF**，并在严格无碰撞物理审计下批量扩增 **Digital Cousins（数字表亲）** 场景。
-3. **Unified Evaluation Scorecard & Skill 沉淀复用**：借鉴 Real2SimLab 统一评测理念，一键跨多任务 × 多 Adapter × 冷启动/Skill 复用模式运行基准测试，并将通过验证的策略与 Real2Sim 校准配置自动沉淀至 `skills/skill_registry.json`。
+2. **Gym-Anything 风格 5 门控对抗式场景创建—审计闭环（Scene Creation-Audit Loop）**：面向 Coding Agent 自动生成的 MuJoCo MJCF 场景，运行 **编译校验 → 实体完整性 → 初始穿透（`t=0`）→ 重力静置稳定性 → 工作空间可达性与相机视锥可见性** 5 重门控审计，自动拦截穿模/掉落场景并驱动自修复。
+3. **Video-to-Sim 视觉感知、闭环物理校准与数字表亲扩增（对标 `Real2SimLab`）**：直接从 **54 帧 RGB-D 视频像素**（零真值 `qpos` 读取）完成实例分割与 3D 质心追踪（**追踪 RMSE 仅 `1.76 mm`**），自动校准**质量 / 库仑摩擦系数 / 阻尼**（**轨迹 RMSE 降低 `98.9%`**、三屏同步视频 **Mask IoU 从 `11.9%` 提升至 `96.2%`**）；自动导出标准 **OpenUSD (`.usda`) + OBJ + MJCF**，并在无碰撞审计下扩增 **Digital Cousins（数字表亲）** 场景。
+4. **Unified Evaluation Scorecard（Bootstrap 95% 置信区间）& Skill 沉淀复用**：借鉴 Real2SimLab 统一评测理念，一键跨多任务 × 5 随机种子 × 多 Adapter 运行基准测试（含 1,000 次 Bootstrap 95% CI），并将验证通过的策略与校准配置沉淀至 `skills/skill_registry.json`。
 
 ---
 
@@ -44,42 +46,50 @@ flowchart LR
 
 ## 2. 实测视觉效果展示
 
-### 2.1 Robot Agent Harness：异常拦截 → 自修复 → 零样本操作执行（MuJoCo 实录）
+### 2.1 Video-to-Sim 视觉闭环校准：真实视频 vs. 校准前 vs. 校准后（三屏同步实录）
+
+> 仅输入 **54 帧 RGB-D 视频像素**（不读取任何仿真真值 `qpos`），视觉 3D 追踪 RMSE 仅 **`1.76 mm`**；闭环物理校准后，轨迹误差从 **`17.90 cm` 降至 `0.20 cm`（`-98.9%`）**，全视频像素级 **Mask IoU 从 `11.9%` 跃升至 `96.2%`**。
+
+![Video2Sim Side by Side Calibration](assets/real2sim_side_by_side.gif)
+
+### 2.2 Gym-Anything 风格：5 门控对抗式场景创建—审计自修复闭环
+
+> 第 1 轮草稿触发 `INITIAL_PENETRATION (31.0mm)` + `UNSTABLE_SETTLE (dropped=['yellow_obstacle'])` + `REACH_OR_VISIBILITY_FAIL`（`2/5` 拦截）→ Agent 依据结构化审计报告自动修复，第 2 轮达成 **`5/5 AUDIT PASS`（`pen = 0.00 mm`）**。
+
+![Adversarial Scene Creation Audit](assets/scene_creation_audit.png)
+
+### 2.3 Robot Agent Harness：异常拦截 → 自修复 → 零样本操作执行（MuJoCo 实录）
 
 | 单目标抓放（第 1 轮工作空间 Z 越界被拦截 → 第 2 轮自修复成功） | 多步清障抓放（第 1 轮非法 `import os` 被 AST 拦截 → 第 2 轮先清障再抓取） |
 | :---: | :---: |
 | ![Pick and Place Demo](assets/harness_pick_place.gif) | ![Obstacle Clear Demo](assets/harness_obstacle_clear.gif) |
 
-### 2.2 Real2Sim 视觉感知：RGB-D → 实例分割 → 3D 点云反投影与 6D 位姿估计
+### 2.4 Real2Sim 视觉感知：RGB-D → 实例分割 → 3D 点云反投影与 6D 位姿估计
 
 > 实测 3D 质心估计误差：`red_cube = 0.40 cm`、`blue_cube = 0.49 cm`、`green_pad = 0.46 cm`（全部 `< 5 mm`）。
 
 ![Real2Sim Perception Pipeline](assets/real2sim_perception.png)
 
-### 2.3 闭环物理参数校准（System Identification：质量 / 摩擦 / 阻尼）
+### 2.5 闭环物理参数校准收敛曲线 & 约束保持的数字表亲扩增
 
-> 基于两阶段“粗网格逃离静摩擦死区 + Nelder-Mead 局部精修”，仅用 **113 次仿真 rollout** 即把轨迹位置 RMSE 从 **13.02 cm 降至 0.19 cm（误差降低 98.5%）**，并同步还原真实质量、库仑滑动摩擦系数与阻尼。
+> 两阶段“粗网格逃离静摩擦死区 + Nelder-Mead 精修”仅用 **113 次仿真 rollout** 将轨迹 RMSE 从 **13.02 cm 降至 0.19 cm（-98.5%）**；扩增的 6 组 Digital Cousins 全部通过 `pen = 0.00 mm` 静力无碰撞审计并导出标准 OpenUSD `.usda`。
 
 ![Physics Calibration Report](assets/calibration_report.png)
-
-### 2.4 约束保持的数字表亲扩增（Digital Cousins + MuJoCo 静力穿透审计）
-
-> 在保持标定物理参数与桌面力学约束前提下，程序化随机化布局、外观材质、光照与尺寸微扰，生成 5 组数字表亲（全部导出标准 OpenUSD `.usda` 与 MJCF `.xml`），**6/6 通过静力稳定与 0.00 mm 穿透审计**。
 
 ![Digital Cousins Grid](assets/digital_cousins_grid.png)
 
 ---
 
-## 3. Unified Evaluation Scorecard（跨 Adapter 评测结果）
+## 3. Unified Evaluation Scorecard（跨 Adapter + Bootstrap 95% CI）
 
-运行 `python scripts/eval_benchmark.py`（覆盖 `pick_and_place`、`stack_blocks`、`obstacle_clear` 3 类任务 × 3 随机种子 × 2 套底层 Adapter）：
+运行 `python scripts/eval_benchmark.py`（覆盖 `pick_and_place`、`stack_blocks`、`obstacle_clear` 3 类任务 × **5 随机种子** × 2 套底层 Adapter，1,000 次非参数 Bootstrap 重采样）：
 
-| Adapter | Regime | Episodes | 1st-Try Success | Final Success | Avg Attempts | Safety Interceptions | Skill Hits |
+| Adapter | Regime | Episodes | 1st-Try (95% CI) | Final Success | Avg Attempts (95% CI) | Safety Interceptions | Skill Hits |
 |---|---|---:|---:|---:|---:|---:|---:|
-| `mujoco` | `cold_start` | 9 | 33.3% | **100.0%** | 1.67 | 6 | 0 |
-| `mujoco` | `warm_skill_reuse` | 9 | 100.0% | **100.0%** | **1.00** | 0 | 9 |
-| `kinematic_mock` | `cold_start` | 9 | 33.3% | **100.0%** | 1.67 | 6 | 0 |
-| `kinematic_mock` | `warm_skill_reuse` | 9 | 100.0% | **100.0%** | **1.00** | 0 | 9 |
+| `mujoco` | `cold_start` | 15 | 33.3% [6.7, 60.0] | **100.0%** | 1.67 [1.40, 1.93] | 10 | 0 |
+| `mujoco` | `warm_skill_reuse` | 15 | 100.0% [100.0, 100.0] | **100.0%** | **1.00 [1.00, 1.00]** | 0 | 15 |
+| `kinematic_mock` | `cold_start` | 15 | 33.3% [6.7, 60.0] | **100.0%** | 1.67 [1.40, 1.93] | 10 | 0 |
+| `kinematic_mock` | `warm_skill_reuse` | 15 | 100.0% [100.0, 100.0] | **100.0%** | **1.00 [1.00, 1.00]** | 0 | 15 |
 
 ![Benchmark Scorecard](assets/benchmark_scorecard.png)
 
@@ -101,10 +111,13 @@ pip install -r requirements.txt
 # 1. 运行 Robot Agent Harness 零样本控制 + 安全审计自修复 Demo（录制 GIF）
 python scripts/run_harness_demo.py --task pick_and_place --adapter mujoco --mock-llm --no-skill-retrieval --save-gif assets/harness_pick_place.gif
 
-# 2. 运行 Real2Sim 视觉感知 + 物理参数校准 + OpenUSD 导出 + 数字表亲扩增
+# 2. 运行 Video-to-Sim 三屏视频校准 + Gym-Anything 5 门控场景创建审计闭环
+python scripts/run_video2sim_and_audit_demo.py
+
+# 3. 运行 Real2Sim 视觉感知 + 物理参数校准 + OpenUSD 导出 + 数字表亲扩增
 python scripts/run_real2sim_demo.py
 
-# 3. 运行跨 Adapter Unified Benchmark Scorecard
+# 4. 运行跨 Adapter Unified Benchmark Scorecard（含 Bootstrap 95% CI）
 python scripts/eval_benchmark.py
 ```
 
@@ -157,11 +170,13 @@ real2sim-agent-harness/
 pytest -v
 ```
 
-已覆盖 5 项核心自动化测试并全部通过（`5 passed`）：
+已覆盖 8 项核心自动化测试并全部通过（`8 passed`），并已配置 [GitHub Actions CI](.github/workflows/ci.yml) 自动回归：
 - AST 静态安全沙箱拦截（禁止 `os` / `subprocess` / `eval` / `open` / dunder 越权访问）
 - 运行时三维工作空间越界拦截（`WorkspaceBoundaryError`）
 - `KinematicMockAdapter` 与 `MuJoCoTabletopAdapter` 双底座下的自修复闭环与 Skill 零样本复用
-- Real2Sim 3D 位姿精度（`< 3.5 cm`，实测 `< 0.5 cm`）、物理校准降幅（`> 85%`，实测 `98.5%`）、OpenUSD `.usda` 语法完整性与 Digital Cousins 无碰撞审计。
+- Real2Sim 3D 位姿精度（实测 `< 0.5 cm`）、物理校准降幅（实测 `98.5%`）、OpenUSD `.usda` 语法完整性与 Digital Cousins 无碰撞审计
+- Video-to-Sim 纯视频 3D 追踪（`1.76 mm` RMSE）与全视频 Mask IoU 跃升（`11.9% -> 96.2%`）
+- Gym-Anything 5 门控场景审计拦截（`2/5`）与自动修复验证（`5/5`）及 Bootstrap 95% CI 统计一致性。
 
 ---
 
