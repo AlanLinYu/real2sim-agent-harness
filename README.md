@@ -23,7 +23,10 @@
 4. **合成 RGB-D Video2Sim 闭环、数字表亲扩增 & Unified Benchmark（Bootstrap 95% CI）**：
    - 完整保留可控真值对照实验（54 帧 RGB-D 视频纯像素 3D 追踪 RMSE `1.76 mm`，闭环校准后轨迹误差降低 `98.9%`、Mask IoU 从 `11.9%` 升至 `96.2%`）；支持一键扩增 **6 组物理无碰撞审计的 Franka 实验室 Digital Cousins**，并支持 3 任务 × 5 随机种子 × Bootstrap 95% CI 基准评测与 Skill 沉淀复用。
 
-> **诚实边界说明**：仓库内预生成的基准表与默认离线演示使用确定性离线策略与本地测试集（无需 API Key 即可 100% 复现）；真实 4K 视频分割使用实测运行的 **Meta SAM ViT-B（RTX 4060 CUDA）**；接入真实多模态 GPT API 仅需在本地 `.env` 填入 API Key 并加上 `--use-live-gpt`（或去掉 `--mock-llm`）。
+> **诚实边界说明**：
+> - **真实多模态大模型实测**：已接入真实 **`gpt-6.3-astra`**（主视角 + 腕部双图输入，完全关闭 Mock）在 7-DOF Franka Emika Panda 纯摩擦抓取环境下完成 3 项操控任务（单目标抓放、精密叠木块、多步清障），实测 **3/3 零样本首次通过**（下方动图与 1080p 演示视频均为真实 API 实跑录制）。
+> - **真实视频 + GPU 视觉分割**：第一幕采用 Google DeepMind Physics-IQ 真实 4K 视频 + NVIDIA RTX 4060 实测运行的 **Meta SAM ViT-B（CUDA）**。
+> - **离线复现与 CI 基准**：第 3 节跨 Adapter 15×4 组大样本基准表与 `pytest` CI 回归默认使用确定性离线模式，保证无 API Key 也能 100% 复现。
 
 ---
 
@@ -54,11 +57,17 @@ flowchart LR
 
 ## 2. 实测视觉效果展示
 
-### 2.1 7-DOF Franka Emika Panda：实时代码生成 + 腕部双视角 + 真实摩擦抓取（实录）
+### 2.1 真实 `gpt-6.3-astra` 零样本控制 7-DOF Franka Emika Panda（双视角 + 纯摩擦抓取实录）
 
-> 官方 7-DOF Franka Panda 模型经真实 DLS-IK 与椭圆锥接触摩擦完成 **单目标抓放（`target_xy_err = 0.3 cm`）**、**精密叠木块（`xy_dist = 0.2 cm, dz = 4.6 cm`）** 与 **多步清障抓放（`obstacle_cleared = True, target_xy_err = 0.3 cm`）**；左下角同步显示眼在手上（Eye-in-Hand）腕部实时画面，右侧实时展示 Agent 生成代码与 Creation-Audit 日志。
+> 零训练、零示教数据，将第三视角与眼在手上（Eye-in-Hand）双图输入真实 **`gpt-6.3-astra`**，模型自主编写 54–57 行带工作空间校验与异常处理的 Python 策略并经 SafetySandbox 审查执行，**3/3 零样本首次通过**：
 
-![Franka 7-DOF Showcase Hero](assets/franka_showcase_hero.gif)
+| 实测任务（7-DOF Franka 纯摩擦抓取） | 模型 | 尝试次数 | 真实生成代码 | 端到端耗时 | 物理审计最大穿透 | 任务验收结果 |
+|---|---|---:|---:|---:|---:|---|
+| `pick_and_place`（单目标抓放） | `gpt-6.3-astra` | **1 / 1** | 54 行 | 21.6 s | 0.03 mm | **`target_xy_err = 0.3 cm`** |
+| `stack_blocks`（精密摩擦叠木块） | `gpt-6.3-astra` | **1 / 1** | 54 行 | 21.0 s | 0.05 mm | **`xy_dist = 0.2 cm, dz = 4.6 cm`** |
+| `obstacle_clear`（多步清障抓放） | `gpt-6.3-astra` | **1 / 1** | 57 行 | 27.5 s | 0.03 mm | **`obstacle_cleared = True, err = 0.3 cm`** |
+
+![Franka 7-DOF Live GPT-6.3-Astra Showcase](assets/franka_showcase_hero.gif)
 
 ### 2.2 真实 4K 物理视频 → Meta SAM ViT-B（RTX 4060 CUDA）→ MuJoCo 弹性碰撞校准
 

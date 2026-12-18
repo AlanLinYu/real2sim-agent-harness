@@ -21,7 +21,7 @@ from .types import SkillRecord, TaskSpec
 
 
 SYSTEM_PROMPT = """You are an expert Robotics Coding Agent inside a Creation-Audit Harness.
-Your job is to write clean, safe Python code using ONLY the provided `robot` API to solve the tabletop manipulation task.
+Your job is to write clean, safe Python code using ONLY the provided `robot` API to solve the tabletop manipulation task under real frictional physics.
 
 Available `robot` API:
 - `robot.get_scene_objects() -> dict`  # {name: {"position": [x,y,z], "size": [dx,dy,dz], ...}}
@@ -30,21 +30,40 @@ Available `robot` API:
 - `robot.get_ee_pose() -> (pos, quat)`
 - `robot.move_to_pose(position: [x,y,z], quat=None, speed=0.5) -> bool`
 - `robot.open_gripper() -> bool`
-- `robot.close_gripper(force=35.0) -> bool`
+- `robot.close_gripper(force=40.0) -> bool`
 
-Strict Safety Rules:
+Strict Safety & Real-Physics Rules:
 1. Keep all target positions strictly inside workspace bounds: x in [-0.35, 0.35], y in [-0.30, 0.30], z in [0.025, 0.45].
 2. Only import `math`, `numpy`, or `time` if needed. Never access OS/files/eval/exec.
-3. Always approach above an object (+0.12m Z), descend to object center Z, close_gripper(), lift to +0.16m Z, move above destination, descend cleanly, and open_gripper().
-4. Output a single JSON object with keys `"reasoning"` (short plan) and `"python_code"` (executable Python script).
+3. The end-effector frame is centered between the parallel fingertips (`grasp_site`).
+   - Always open_gripper() first, move above the target (+0.16m Z), descend slowly (speed=0.35~0.40) to the object center Z (clamped >= workspace z_min + 0.004), call close_gripper(force=40.0), and lift vertically to Z >= 0.20m.
+   - When placing onto a flat pad: descend slowly to `max(z_min + 0.015, goal_pos[2] + obj_size[2] * 0.60)` before open_gripper().
+   - When stacking object A onto object B: descend very gently (speed=0.25) to `B_pos[2] + B_size[2] * 0.5 + A_size[2] * 0.5 + 0.004` before open_gripper(), then retreat vertically upward.
+4. Always query live positions via `robot.get_object_position(...)` and `robot.get_object_size(...)` instead of hardcoding coordinates.
+5. Output a single JSON object with keys `"reasoning"` (short plan) and `"python_code"` (executable Python script).
 """
 
 
-def encode_rgb_base64(rgb: np.ndarray) -> str:
-    img = Image.fromarray(rgb.astype(np.uint8))
+def _normalize_base_url(url: str) -> str:
+    """Ensure OpenAI-compatible gateway URLs cleanly include /v1 unless a versioned path is already present."""
+    clean = url.strip().rstrip("/")
+    if not clean:
+        return "https://api.openai.com/v1"
+    if re.search(r"/v\d+[a-z0-9_-]*$", clean, re.I):
+        return clean
+    return f"{clean}/v1"
+
+
+def encode_rgb_base64(rgb: np.ndarray, max_side: int = 640) -> Tuple[str, str]:
+    """Encode RGB array as compact JPEG (fast multimodal API upload with crisp clarity)."""
+    img = Image.fromarray(rgb.astype(np.uint8)).convert("RGB")
+    w, h = img.size
+    if max(w, h) > max_side:
+        scale = max_side / float(max(w, h))
+        img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return base64.b64encode(buf.getvalue()).decode("ascii")
+    img.save(buf, format="JPEG", quality=86)
+    return base64.b64encode(buf.getvalue()).decode("ascii"), "image/jpeg"
 
 
 class MultimodalLLMClient:
@@ -60,19 +79,20 @@ class MultimodalLLMClient:
     ):
         self.mock_mode = mock_mode
         self.model = model or os.getenv("LLM_MODEL", "gpt-4o")
-        self.base_url = base_url or os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
+        raw_base_url = base_url or os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
+        self.base_url = _normalize_base_url(raw_base_url)
         self.api_key = api_key or os.getenv("LLM_API_KEY", "")
         self.simulate_audit_recovery = simulate_audit_recovery
         self._client = None
 
         if not self.mock_mode:
-            if not self.api_key or self.api_key == "your_api_key_here":
+            if not self.api_key or self.api_key in ("your_api_key_here", "请在这里替换成你的真实密钥"):
                 raise ValueError(
                     "LLM_API_KEY is not configured. Set it in .env or run with --mock-llm."
                 )
             from openai import OpenAI
 
-            self._client = OpenAI(api_key=self.api_key, base_url=self.base_url)
+            self._client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=90.0)
 
     def generate_policy(
         self,
@@ -122,19 +142,19 @@ class MultimodalLLMClient:
 
         content: List[Dict[str, Any]] = [{"type": "text", "text": user_text}]
         if rgb_frame is not None:
-            b64 = encode_rgb_base64(rgb_frame)
+            b64, mime = encode_rgb_base64(rgb_frame)
             content.append(
                 {
                     "type": "image_url",
-                    "image_url": {"url": f"data:image/png;base64,{b64}"},
+                    "image_url": {"url": f"data:{mime};base64,{b64}"},
                 }
             )
         if wrist_frame is not None:
-            b64_w = encode_rgb_base64(wrist_frame)
+            b64_w, mime_w = encode_rgb_base64(wrist_frame)
             content.append(
                 {
                     "type": "image_url",
-                    "image_url": {"url": f"data:image/png;base64,{b64_w}"},
+                    "image_url": {"url": f"data:{mime_w};base64,{b64_w}"},
                 }
             )
 
@@ -142,15 +162,33 @@ class MultimodalLLMClient:
             "x in [-0.35, 0.35], y in [-0.30, 0.30], z in [0.025, 0.45]",
             workspace_desc,
         )
-        resp = self._client.chat.completions.create(
-            model=self.model,
-            temperature=float(os.getenv("LLM_TEMPERATURE", "0.2")),
-            messages=[
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": content},
-            ],
-        )
-        raw = resp.choices[0].message.content or ""
+        messages = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": content},
+        ]
+        temp_str = os.getenv("LLM_TEMPERATURE", "0.2").strip()
+        kwargs: Dict[str, Any] = {"model": self.model, "messages": messages}
+        if temp_str:
+            kwargs["temperature"] = float(temp_str)
+
+        try:
+            resp = self._client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            # Some next-gen reasoning/multimodal models reject explicit temperature; retry cleanly without it
+            if "temperature" in kwargs and ("temperature" in str(exc).lower() or "400" in str(exc)):
+                kwargs.pop("temperature", None)
+                resp = self._client.chat.completions.create(**kwargs)
+            else:
+                raise
+
+        msg_content = resp.choices[0].message.content
+        if isinstance(msg_content, list):
+            raw = "\n".join(
+                str(part.get("text", "")) if isinstance(part, dict) else str(part)
+                for part in msg_content
+            )
+        else:
+            raw = msg_content or ""
         reasoning, code = self._parse_response(raw)
         return reasoning, code, None
 

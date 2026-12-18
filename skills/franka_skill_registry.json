@@ -13,10 +13,10 @@
         "red_cube",
         "verified"
       ],
-      "code_or_config": "# Verified zero-shot pick-and-place policy (adapter-agnostic)\ntgt = robot.get_object_position(\"red_cube\")\ngoal = robot.get_object_position(\"green_pad\")\ntgt_size = robot.get_object_size(\"red_cube\")\n\ngrasp_z = max(0.022, tgt[2])\nplace_z = max(0.036, goal[2] + tgt_size[2] * 0.60)\n\nrobot.open_gripper()\nrobot.move_to_pose([tgt[0], tgt[1], 0.17], speed=0.65)\nrobot.move_to_pose([tgt[0], tgt[1], grasp_z], speed=0.40)\nrobot.close_gripper(force=40.0)\nrobot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.50)\nrobot.move_to_pose([goal[0], goal[1], 0.20], speed=0.50)\nrobot.move_to_pose([goal[0], goal[1], place_z], speed=0.35)\nrobot.open_gripper()\nrobot.move_to_pose([goal[0], goal[1], 0.20], speed=0.65)",
+      "code_or_config": "def move_safe(x, y, z, speed=0.5):\n    if not (0.14 < x < 0.62 and -0.34 < y < 0.34 and 0.018 < z < 0.55):\n        raise ValueError('Target outside safe workspace')\n    if not robot.move_to_pose([x, y, z], speed=speed):\n        raise RuntimeError('Motion failed')\n\n\ndef pick_and_place():\n    z_min = 0.018\n\n    # Open the gripper before approaching the cube.\n    if not robot.open_gripper():\n        raise RuntimeError('Failed to open gripper')\n\n    cube_pos = robot.get_object_position('red_cube')\n    cube_size = robot.get_object_size('red_cube')\n    cx, cy, cz = cube_pos\n\n    approach_z = cz + 0.16\n    grasp_z = max(z_min + 0.004, cz)\n    transport_z = max(0.22, approach_z)\n\n    # Approach vertically and grasp at the cube center.\n    move_safe(cx, cy, approach_z, speed=0.5)\n    move_safe(cx, cy, grasp_z, speed=0.35)\n    if not robot.close_gripper(force=40.0):\n        raise RuntimeError('Failed to grasp red cube')\n\n    # Lift vertically before any lateral movement.\n    move_safe(cx, cy, transport_z, speed=0.4)\n\n    # Obtain the current pad center and calculate release height.\n    goal_pos = robot.get_object_position('green_pad')\n    goal_size = robot.get_object_size('green_pad')\n    gx, gy, gz = goal_pos\n    place_z = max(z_min + 0.015, gz + cube_size[2] * 0.60)\n\n    # Confirm that the cube footprint fits entirely on the pad.\n    if cube_size[0] > goal_size[0] or cube_size[1] > goal_size[1]:\n        raise RuntimeError('Cube footprint exceeds pad dimensions')\n\n    # Transport above the pad, clearing the blue cube.\n    move_safe(gx, gy, transport_z, speed=0.45)\n\n    # Lower gently and release at the center of the green pad.\n    move_safe(gx, gy, place_z, speed=0.35)\n    if not robot.open_gripper():\n        raise RuntimeError('Failed to release red cube')\n\n    # Retreat vertically without disturbing the placed cube.\n    move_safe(gx, gy, transport_z, speed=0.4)\n\n\npick_and_place()",
       "verified_metrics": {
         "adapter": "franka_panda_mujoco",
-        "attempts_needed": 2,
+        "attempts_needed": 1,
         "physics_audit": {
           "num_contacts": 8,
           "max_penetration_m": 2.9e-05,
@@ -24,7 +24,7 @@
           "out_of_table_objects": []
         }
       },
-      "created_at": "2026-12-18T09:20:16.334584+00:00"
+      "created_at": "2026-12-18T09:35:14.652736+00:00"
     },
     {
       "skill_id": "manip_stack_blocks",
@@ -37,7 +37,7 @@
         "stack_blocks",
         "verified"
       ],
-      "code_or_config": "# Verified zero-shot block stacking policy\ntop_pos = robot.get_object_position(\"blue_cube\")\nbase_pos = robot.get_object_position(\"red_cube\")\ntop_sz = robot.get_object_size(\"blue_cube\")\nbase_sz = robot.get_object_size(\"red_cube\")\n\ngrasp_z = max(0.022, top_pos[2])\nstack_z = base_pos[2] + base_sz[2] * 0.5 + top_sz[2] * 0.5 + 0.004\n\nrobot.open_gripper()\nrobot.move_to_pose([top_pos[0], top_pos[1], 0.18], speed=0.65)\nrobot.move_to_pose([top_pos[0], top_pos[1], grasp_z], speed=0.38)\nrobot.close_gripper(force=40.0)\nrobot.move_to_pose([top_pos[0], top_pos[1], 0.21], speed=0.50)\nrobot.move_to_pose([base_pos[0], base_pos[1], 0.21], speed=0.45)\nrobot.move_to_pose([base_pos[0], base_pos[1], stack_z], speed=0.25)\nrobot.open_gripper()\nrobot.move_to_pose([base_pos[0], base_pos[1], 0.22], speed=0.65)",
+      "code_or_config": "def move_safe(position, speed=0.5):\n    x, y, z = position\n    if not (0.14 <= x <= 0.62 and -0.34 <= y <= 0.34 and 0.018 <= z <= 0.55):\n        raise ValueError('Target outside workspace bounds')\n    if not robot.move_to_pose([x, y, z], speed=speed):\n        raise RuntimeError('Motion failed')\n\n\ndef stack_cubes():\n    if not robot.open_gripper():\n        raise RuntimeError('Failed to open gripper')\n\n    blue_pos = robot.get_object_position('blue_cube')\n    blue_size = robot.get_object_size('blue_cube')\n    bx, by, bz = blue_pos\n\n    # Approach directly above the blue cube.\n    approach_z = bz + 0.16\n    grasp_z = max(0.018 + 0.004, bz)\n    transport_z = max(0.22, approach_z)\n    move_safe([bx, by, approach_z], speed=0.5)\n\n    # Descend slowly and grasp at the cube center.\n    move_safe([bx, by, grasp_z], speed=0.35)\n    if not robot.close_gripper(force=40.0):\n        raise RuntimeError('Failed to close gripper')\n\n    # Lift vertically before any lateral motion.\n    move_safe([bx, by, transport_z], speed=0.35)\n\n    # Confirm that the blue cube was lifted.\n    lifted_pos = robot.get_object_position('blue_cube')\n    if lifted_pos[2] < transport_z - 0.04:\n        raise RuntimeError('Blue cube was not securely lifted')\n\n    # Obtain the live stacking reference.\n    red_pos = robot.get_object_position('red_cube')\n    red_size = robot.get_object_size('red_cube')\n    rx, ry, rz = red_pos\n    stack_z = rz + red_size[2] * 0.5 + blue_size[2] * 0.5 + 0.004\n\n    # Transport above the red cube without changing orientation.\n    move_safe([rx, ry, transport_z], speed=0.4)\n\n    # Gently lower the blue cube onto the stacking reference.\n    move_safe([rx, ry, stack_z], speed=0.25)\n    if not robot.open_gripper():\n        raise RuntimeError('Failed to release blue cube')\n\n    # Retreat vertically to avoid disturbing the completed stack.\n    move_safe([rx, ry, transport_z], speed=0.35)\n\n\nstack_cubes()",
       "verified_metrics": {
         "adapter": "franka_panda_mujoco",
         "attempts_needed": 1,
@@ -48,7 +48,7 @@
           "out_of_table_objects": []
         }
       },
-      "created_at": "2026-12-18T09:19:00.843315+00:00"
+      "created_at": "2026-12-18T09:35:42.056873+00:00"
     },
     {
       "skill_id": "manip_obstacle_clear",
@@ -61,10 +61,10 @@
         "red_cube",
         "verified"
       ],
-      "code_or_config": "# Verified multi-step reasoning policy: clear yellow obstacle first, then relocate target\nobs = robot.get_object_position(\"yellow_obstacle\")\ntgt = robot.get_object_position(\"red_cube\")\ngoal = robot.get_object_position(\"green_pad\")\ntgt_sz = robot.get_object_size(\"red_cube\")\n\n# Step 1: Move blocking obstacle out of the target corridor\nrobot.open_gripper()\nrobot.move_to_pose([obs[0], obs[1], 0.17], speed=0.65)\nrobot.move_to_pose([obs[0], obs[1], max(0.022, obs[2])], speed=0.40)\nrobot.close_gripper(force=40.0)\nrobot.move_to_pose([obs[0], obs[1], 0.20], speed=0.55)\nrobot.move_to_pose([0.22, -0.22, 0.20], speed=0.55)\nrobot.move_to_pose([0.22, -0.22, 0.038], speed=0.38)\nrobot.open_gripper()\nrobot.move_to_pose([0.22, -0.22, 0.20], speed=0.65)\n\n# Step 2: Pick target cube and place onto green goal pad\nrobot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.65)\nrobot.move_to_pose([tgt[0], tgt[1], max(0.022, tgt[2])], speed=0.40)\nrobot.close_gripper(force=40.0)\nrobot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.50)\nrobot.move_to_pose([goal[0], goal[1], 0.20], speed=0.50)\nrobot.move_to_pose([goal[0], goal[1], max(0.036, goal[2] + tgt_sz[2] * 0.60)], speed=0.35)\nrobot.open_gripper()\nrobot.move_to_pose([goal[0], goal[1], 0.20], speed=0.65)",
+      "code_or_config": "Z_MIN = 0.018\nTRANSFER_Z = 0.23\n\n\ndef move(x, y, z, speed=0.5):\n    if not (0.14 < x < 0.62 and -0.34 < y < 0.34 and Z_MIN < z < 0.55):\n        raise ValueError('Unsafe target position')\n    if not robot.move_to_pose([x, y, z], speed=speed):\n        raise RuntimeError('Motion failed')\n\n\ndef pick(name):\n    if not robot.open_gripper():\n        raise RuntimeError('Failed to open gripper')\n    pos = robot.get_object_position(name)\n    size = robot.get_object_size(name)\n    x, y, z = pos\n    grasp_z = max(Z_MIN + 0.004, z)\n    move(x, y, z + 0.16, speed=0.5)\n    move(x, y, grasp_z, speed=0.35)\n    if not robot.close_gripper(force=40.0):\n        raise RuntimeError('Failed to close gripper')\n    move(x, y, TRANSFER_Z, speed=0.35)\n    return size\n\n\ndef place(x, y, release_z):\n    move(x, y, TRANSFER_Z, speed=0.4)\n    move(x, y, release_z, speed=0.35)\n    if not robot.open_gripper():\n        raise RuntimeError('Failed to release object')\n    move(x, y, TRANSFER_Z, speed=0.35)\n\n\n# Phase 1: Clear the obstacle and relocate it to the requested corner.\nobstacle_size = pick('yellow_obstacle')\ncorner_x, corner_y = 0.22, -0.22\nobstacle_release_z = max(Z_MIN + 0.015, obstacle_size[2] * 0.60)\nplace(corner_x, corner_y, obstacle_release_z)\n\n# Confirm the obstacle has been relocated before handling the cube.\nobstacle_pos = robot.get_object_position('yellow_obstacle')\nif (obstacle_pos[0] - corner_x) ** 2 + (obstacle_pos[1] - corner_y) ** 2 > 0.035 ** 2:\n    raise RuntimeError('Obstacle relocation unsuccessful')\n\n# Phase 2: Transfer the red cube onto the green pad.\ncube_size = pick('red_cube')\npad_pos = robot.get_object_position('green_pad')\npad_size = robot.get_object_size('green_pad')\nrelease_z = max(Z_MIN + 0.015, pad_pos[2] + cube_size[2] * 0.60)\nplace(pad_pos[0], pad_pos[1], release_z)\n\n# Verify that the cube footprint is within the pad boundaries.\ncube_pos = robot.get_object_position('red_cube')\nif (abs(cube_pos[0] - pad_pos[0]) > (pad_size[0] - cube_size[0]) * 0.5 or\n        abs(cube_pos[1] - pad_pos[1]) > (pad_size[1] - cube_size[1]) * 0.5):\n    raise RuntimeError('Cube is not fully within the green pad')",
       "verified_metrics": {
         "adapter": "franka_panda_mujoco",
-        "attempts_needed": 2,
+        "attempts_needed": 1,
         "physics_audit": {
           "num_contacts": 8,
           "max_penetration_m": 2.9e-05,
@@ -72,7 +72,7 @@
           "out_of_table_objects": []
         }
       },
-      "created_at": "2026-12-18T09:19:09.253607+00:00"
+      "created_at": "2026-12-18T09:36:15.715446+00:00"
     }
   ]
 }
