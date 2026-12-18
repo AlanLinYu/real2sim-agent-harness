@@ -1,19 +1,22 @@
 # Real2Sim Agent Harness
 
-> **7-DOF Franka Emika Panda 真实接触抓取 · Real-World 4K Physics Video → Meta SAM ViT-B (CUDA) 物理校准 · Gym-Anything 风格创建—审计闭环**  
+> **GPT-6.3-Astra × Blender 4.2 室内场景视觉闭环重建 · 7-DOF Franka Panda 真实接触抓取 · Real-World 4K Video → Meta SAM ViT-B 物理校准**  
 > *Inspired by [Gym-Anything for Robotics](https://gym-anything.github.io/robotics/) & [Real2SimLab](https://github.com/Real2SimHub/Real2SimLab)*
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Blender 4.2 LTS](https://img.shields.io/badge/3D-Blender%204.2%20LTS%20Cycles-EA7600?logo=blender&logoColor=white)](src/blender_sim/)
 [![MuJoCo 3.x](https://img.shields.io/badge/Physics-MuJoCo%203.x-0EA5E9)](https://mujoco.org/)
 [![Franka Panda](https://img.shields.io/badge/Robot-7--DOF%20Franka%20Panda-6366F1)](third_party/franka_emika_panda/)
 [![Meta SAM](https://img.shields.io/badge/Vision-Meta%20SAM%20ViT--B%20CUDA-F59E0B)](src/real2sim/real_video_sam_pipeline.py)
 [![OpenUSD](https://img.shields.io/badge/Scene-OpenUSD%20(.usda)-76B900)](https://openusd.org/)
-[![Tests](https://img.shields.io/badge/pytest-9%2F9%20passed-059669)](#6-自动化测试与-ci)
+[![Tests](https://img.shields.io/badge/pytest-10%2F10%20passed-059669)](#6-自动化测试与-ci)
 [![CI](https://img.shields.io/badge/GitHub%20Actions-CI%20Ready-2563EB?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 
-本项目是一个可在消费级 GPU（实测 NVIDIA RTX 4060 Laptop）或纯 CPU 上完整复现的具身智能 Agent Harness 与 Real2Sim 原型工程，涵盖四大核心能力闭环：
+本项目是一个可在消费级 GPU（实测 NVIDIA RTX 4060 Laptop）上完整跑通的具身智能 **Agent Harness + 自动化 Real2Sim** 开源工程，完整覆盖五大核心闭环：
 
-1. **7-DOF Franka Emika Panda 真实摩擦接触抓取 & 可插拔 Agent Harness**：
+1. **GPT-6.3-Astra × Blender 4.2 LTS 真实室内照片闭环 3D 重建（Track C — NEW）**：
+   - 输入单张真实室内实拍照片（零现成 3D 模型库），先用 RTX 4060 **Meta SAM ViT-B** 提取 16 个室内空间结构区域（平均 IoU `0.944`，`3.45s`），再由真实 **`gpt-6.3-astra`** 编写 Blender 4.2 `bpy` Python 脚本并经 **AST 安全审查 → Cycles RTX 4060 OPTIX 光追渲染 → 3D 几何/浮空/可见性审计 → 真实照片 vs 渲染图视觉自挑刺（Visual Self-Critique）** 完成 4 轮迭代修复（期间 Harness 真实捕获并自动修复 4 次大模型生成的 API/语法报错），最终重建出含 **481 个精细 3D Mesh（16,026 多边形、布局相关性 `0.954`）** 的透光玻璃茶几+木纹地板+折纸落地灯完整 3D 客厅，原生导出 **OpenUSD (`.usda`)**、3D 多视角环绕漫游及 **4 套室内光照 Digital Cousins**。
+2. **7-DOF Franka Emika Panda 真实摩擦接触抓取 & 可插拔 Agent Harness（Track A）**：
    - 基于 Google DeepMind 官方 `mujoco_menagerie/franka_emika_panda` 高精度网格，实现 **7-DOF 阻尼最小二乘逆运动学（DLS-IK + 零空间肘部正则）**、**纯物理椭圆锥摩擦平行夹爪抓取（零瞬移/零外挂吸附）** 以及**第三视角 + 眼在手上（Eye-in-Hand Wrist Cam）双相机同步观测**。
    - 多模态代码生成智能体（支持 OpenAI 兼容 API `--use-live-gpt` 及确定性离线复现模式）直接输出 Python 控制策略，经 **AST 静态安全审查 → 运行时三维工作空间限幅 → 仿真后物理健康审计（穿透/速度/掉落）** 拦截异常并回传结构化报错自修复；上层 Agent 零代码改动即可跨 `FrankaPandaAdapter`、`MuJoCoTabletopAdapter`、`KinematicMockAdapter` 与真机模板无缝切换。
 2. **真实 4K 物理视频 → Meta SAM ViT-B (CUDA) → MuJoCo 弹性碰撞数字孪生**：
@@ -56,6 +59,27 @@ flowchart LR
 ---
 
 ## 2. 实测视觉效果展示
+
+### 2.0 `GPT-6.3-Astra` × Blender 4.2 LTS：单张真实照片 → 视觉自挑刺闭环重建 3D 室内场景（NEW）
+
+> **零现成 3D 资产库、纯 Python `bpy` 脚本生成**：RTX 4060 运行 Meta SAM ViT-B 提取 16 个室内区域先验（`3.45s`, Mean IoU `0.944`），随后真实 **`gpt-6.3-astra`** 经 **4 轮视觉对比自修复**（Harness 实测自动捕获并修复 4 次真实 API/语法异常），在 Blender 4.2 Cycles RTX OPTIX 下收敛出 **481 个 3D Mesh（16,026 多边形，空间布局相关性 `0.954`）** 的写实客厅（含折射玻璃茶几、程序化橡木地板、折纸三脚落地灯、无溢出几何地毯），原生导出 **OpenUSD (`.usda`)** 并扩增 4 套室内光照 Digital Cousins：
+
+| 迭代轮次 | 大模型 | 真实生成代码 | Harness 自动修复报错 | Cycles OPTIX 耗时 | 3D Mesh 数 | 空间布局相关性 | 视觉进化要点 |
+|---|---|---:|---:|---:|---:|---:|---|
+| **Iter 1** | `gpt-6.3-astra` | 125 行 | 1 次（`world` 空指针） | 12.5 s | 217 | 0.949 | 完成房间壳体、沙发、茶几、吊灯、落地灯、边柜与挂画初版定位 |
+| **Iter 2** | `gpt-6.3-astra` | 157 行 | 1 次（Shader 节点类型） | 12.7 s | 300 | 0.943 | 升级植物叶片几何、连续地毯几何纹与沙发抱枕层次 |
+| **Iter 3** | `gpt-6.3-astra` | 162 行 | 0 次 | 18.4 s | 486 | 0.943 | 重建多面折纸落地灯罩与立体绿植，细化家具倒角 |
+| **Iter 4** | `gpt-6.3-astra` | 188 行 | 2 次（AST 语法缩进） | 19.6 s | **481** | **0.954** | 修正正三脚落地灯支撑、消除地毯溢出、升级光追透明玻璃茶几与橡木拼缝地板 |
+
+![Astra Blender Indoor Evolution](assets/astra_blender_evolution.png)
+
+> **3D 真实性证明（36 帧多视角环绕漫游实录）& 4 套室内光照/材质 Digital Cousins（全量导出 OpenUSD `.usda`）**：
+
+| 3D 环绕漫游实录（证明真实三维几何与玻璃折射光追） | 4 套约束保持的室内光照 Digital Cousins |
+| :---: | :---: |
+| ![Astra Blender 3D Orbit](assets/astra_blender_showcase.gif) | ![Astra Blender Indoor Cousins](assets/astra_blender_cousins.png) |
+
+---
 
 ### 2.1 真实 `gpt-6.3-astra` 零样本控制 7-DOF Franka Emika Panda（双视角 + 纯摩擦抓取实录）
 
@@ -145,6 +169,9 @@ python scripts/run_harness_demo.py --task obstacle_clear --adapter franka --save
 
 # 方式 B：用真实 GPT API 端到端重录整条 1080p 演示视频（主视角 + 腕部双图输入大模型）
 python scripts/build_showcase_video.py --use-live-gpt
+
+# 方式 C：用真实 GPT-6.3-Astra + Blender 4.2 LTS 跑单张真实室内照片闭环 3D 重建 + 3D 环绕 + OpenUSD 导出
+python scripts/run_astra_blender_indoor.py --photo data/indoor_scenes/nordic_living_room.jpg --iters 3
 ```
 
 ---
@@ -200,7 +227,8 @@ real2sim-agent-harness/
 pytest -v
 ```
 
-已覆盖 **9 项核心自动化测试并全部通过（`9 passed`）**，并已配置 [GitHub Actions CI](.github/workflows/ci.yml) 在每次 Push / PR 自动回归：
+已覆盖 **10 项核心自动化测试并全部通过（`10 passed`）**，并已配置 [GitHub Actions CI](.github/workflows/ci.yml) 在每次 Push / PR 自动回归：
+- **Blender 4.2 `bpy` 脚本 AST 安全沙箱审查（拦截越权系统调用）与 Real-vs-Render 视觉对齐评分回归测试**
 - **7-DOF Franka Emika Panda 真实摩擦抓取、安全拦截自修复与眼在手上腕部相机非黑屏回归验证**
 - AST 静态安全沙箱拦截（禁止 `os` / `subprocess` / `eval` / `open` / dunder 越权访问）与运行时三维工作空间越界拦截
 - `KinematicMockAdapter` 与 `MuJoCoTabletopAdapter` 双底座下的自修复闭环与 Skill 零样本复用

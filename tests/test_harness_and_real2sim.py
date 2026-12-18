@@ -30,6 +30,8 @@ from src.real2sim import (
     export_openusd_usda,
 )
 from scripts.eval_benchmark import bootstrap_ci
+from src.blender_sim.blender_runner import audit_blender_code
+from src.blender_sim.astra_indoor_pipeline import compute_visual_alignment_metrics
 
 
 def test_static_ast_sandbox_blocks_dangerous_code():
@@ -184,3 +186,36 @@ def test_franka_7dof_real_frictional_pick_and_audit(tmp_path: Path):
     assert wrist.shape == (240, 320, 3)
     assert float(wrist.mean()) > 15.0, "Wrist camera rendered black frame!"
     adapter.close()
+
+
+def test_blender_ast_audit_and_visual_metrics(tmp_path: Path):
+    import cv2
+
+    # Safe Blender bpy script passes static AST audit
+    ok, errs = audit_blender_code(
+        "import bpy, math\nbpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 0.5))\n"
+    )
+    assert ok is True and errs == []
+
+    # Dangerous scripts are strictly intercepted before Blender execution
+    for bad in [
+        "import os\nos.system('calc')",
+        "import subprocess\nsubprocess.run(['ls'])",
+        "open('hack.txt', 'w')",
+        "eval('1+1')",
+    ]:
+        ok_bad, errs_bad = audit_blender_code(bad)
+        assert ok_bad is False and len(errs_bad) > 0
+
+    # Visual alignment metrics: identical image scores near 100, inverted image scores much lower
+    img = np.zeros((180, 320, 3), dtype=np.uint8)
+    cv2.rectangle(img, (40, 40), (140, 140), (200, 120, 60), -1)
+    cv2.circle(img, (240, 90), 35, (60, 180, 120), -1)
+    p1 = tmp_path / "a.png"
+    p2 = tmp_path / "b.png"
+    cv2.imwrite(str(p1), img)
+    cv2.imwrite(str(p2), 255 - img)
+    m_same = compute_visual_alignment_metrics(p1, p1)
+    m_diff = compute_visual_alignment_metrics(p1, p2)
+    assert m_same["overall_score"] > 99.0
+    assert m_same["overall_score"] > m_diff["overall_score"] + 40.0
