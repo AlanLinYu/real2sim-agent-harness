@@ -6,7 +6,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.adapters import BUILTIN_TASKS, KinematicMockAdapter, MuJoCoTabletopAdapter
+from src.adapters import (
+    BUILTIN_TASKS,
+    FRANKA_TASKS,
+    FrankaPandaAdapter,
+    KinematicMockAdapter,
+    MuJoCoTabletopAdapter,
+)
 from src.harness import (
     MultimodalLLMClient,
     RobotAgentHarness,
@@ -156,3 +162,25 @@ def test_bootstrap_ci_bounds():
     mean, lo, hi = bootstrap_ci([0.0, 100.0, 100.0, 100.0, 0.0], n_resamples=500, seed=0)
     assert abs(mean - 60.0) < 1e-6
     assert 0.0 <= lo <= mean <= hi <= 100.0
+
+
+def test_franka_7dof_real_frictional_pick_and_audit(tmp_path: Path):
+    adapter = FrankaPandaAdapter(record_video=False)
+    bounds = WorkspaceBounds.from_yaml(Path("configs/franka_workspace_bounds.yaml"))
+    skills = SkillLibrary(tmp_path / "franka_skills.json")
+    llm = MultimodalLLMClient(mock_mode=True, simulate_audit_recovery=True)
+    harness = RobotAgentHarness(
+        adapter=adapter,
+        llm_client=llm,
+        sandbox=SafetySandbox(bounds=bounds),
+        skill_library=skills,
+        max_retries=3,
+    )
+    res = harness.run_task(FRANKA_TASKS["pick_and_place"], seed=0)
+    assert res["success"] is True
+    assert res["attempts"] == 2
+    assert res["audit_interceptions"] == 1
+    wrist = adapter.get_wrist_rgb()
+    assert wrist.shape == (240, 320, 3)
+    assert float(wrist.mean()) > 15.0, "Wrist camera rendered black frame!"
+    adapter.close()

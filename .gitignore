@@ -12,8 +12,9 @@ build/
 # Environment & secrets
 .env
 
-# Runtime outputs (keep curated assets/ for README)
+# Runtime outputs & downloaded raw datasets (keep curated assets/ for README)
 outputs/
+data/real_videos/
 *.log
 .DS_Store
 Thumbs.db

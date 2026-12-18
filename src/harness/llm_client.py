@@ -79,6 +79,8 @@ class MultimodalLLMClient:
         task: TaskSpec,
         scene_objects: Dict[str, Any],
         rgb_frame: Optional[np.ndarray] = None,
+        wrist_frame: Optional[np.ndarray] = None,
+        workspace_desc: str = "x in [-0.35, 0.35], y in [-0.30, 0.30], z in [0.025, 0.45]",
         retrieved_skills: Optional[List[SkillRecord]] = None,
         previous_feedback: Optional[str] = None,
         attempt: int = 1,
@@ -107,6 +109,7 @@ class MultimodalLLMClient:
             f"Instruction: {task.instruction}\n"
             f"Target Object: {task.target_object}\n"
             f"Goal Region / Reference Object: {task.goal_region}\n"
+            f"Active Workspace Safety Bounds: {workspace_desc}\n"
             f"Current Scene Objects JSON:\n{json.dumps(scene_objects, indent=2)}\n"
             f"{skill_ctx}"
         )
@@ -126,12 +129,24 @@ class MultimodalLLMClient:
                     "image_url": {"url": f"data:image/png;base64,{b64}"},
                 }
             )
+        if wrist_frame is not None:
+            b64_w = encode_rgb_base64(wrist_frame)
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/png;base64,{b64_w}"},
+                }
+            )
 
+        sys_prompt = SYSTEM_PROMPT.replace(
+            "x in [-0.35, 0.35], y in [-0.30, 0.30], z in [0.025, 0.45]",
+            workspace_desc,
+        )
         resp = self._client.chat.completions.create(
             model=self.model,
             temperature=float(os.getenv("LLM_TEMPERATURE", "0.2")),
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": sys_prompt},
                 {"role": "user", "content": content},
             ],
         )
@@ -199,60 +214,66 @@ robot.move_to_pose([tgt[0], tgt[1], 0.15])
                     None,
                 )
 
-        # Clean, physically verified parametric policies (adapt dynamically to any scene coordinates)
+        # Clean, physically verified parametric policies (adapt dynamically to any scene coordinates & adapter!)
+        is_franka = "franka" in task.task_id
         if task.scene_preset == "pick_and_place":
+            grasp_z_min = "0.022" if is_franka else "0.032"
+            place_z_expr = "max(0.036, goal[2] + tgt_size[2] * 0.60)" if is_franka else "max(0.045, goal[2] + tgt_size[2] * 0.55)"
             code = f"""# Verified zero-shot pick-and-place policy (adapter-agnostic)
 tgt = robot.get_object_position("{task.target_object}")
 goal = robot.get_object_position("{task.goal_region}")
 tgt_size = robot.get_object_size("{task.target_object}")
 
-grasp_z = max(0.032, tgt[2])
-place_z = max(0.045, goal[2] + tgt_size[2] * 0.55)
+grasp_z = max({grasp_z_min}, tgt[2])
+place_z = {place_z_expr}
 
 robot.open_gripper()
-robot.move_to_pose([tgt[0], tgt[1], 0.18], speed=0.6)
-robot.move_to_pose([tgt[0], tgt[1], grasp_z], speed=0.4)
-robot.close_gripper(force=38.0)
-robot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.5)
-robot.move_to_pose([goal[0], goal[1], 0.20], speed=0.5)
+robot.move_to_pose([tgt[0], tgt[1], 0.17], speed=0.65)
+robot.move_to_pose([tgt[0], tgt[1], grasp_z], speed=0.40)
+robot.close_gripper(force=40.0)
+robot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.50)
+robot.move_to_pose([goal[0], goal[1], 0.20], speed=0.50)
 robot.move_to_pose([goal[0], goal[1], place_z], speed=0.35)
 robot.open_gripper()
-robot.move_to_pose([goal[0], goal[1], 0.22], speed=0.6)
+robot.move_to_pose([goal[0], goal[1], 0.20], speed=0.65)
 """
             reason = (
-                "Applied Creation-Audit feedback: clamped grasp Z >= 0.032m inside workspace bounds and added safe lift/retreat waypoints."
+                "Applied Creation-Audit feedback: clamped grasp Z inside workspace bounds and added safe lift/retreat waypoints."
                 if previous_feedback
                 else "Generated parametric pick-and-place trajectory using live object poses."
             )
             return reason, code.strip(), None
 
         if task.scene_preset == "stack_blocks":
+            grasp_z_min = "0.022" if is_franka else "0.032"
             code = f"""# Verified zero-shot block stacking policy
 top_pos = robot.get_object_position("{task.target_object}")
 base_pos = robot.get_object_position("{task.goal_region}")
 top_sz = robot.get_object_size("{task.target_object}")
 base_sz = robot.get_object_size("{task.goal_region}")
 
-grasp_z = max(0.032, top_pos[2])
-stack_z = base_pos[2] + base_sz[2] * 0.5 + top_sz[2] * 0.5 + 0.008
+grasp_z = max({grasp_z_min}, top_pos[2])
+stack_z = base_pos[2] + base_sz[2] * 0.5 + top_sz[2] * 0.5 + 0.004
 
 robot.open_gripper()
-robot.move_to_pose([top_pos[0], top_pos[1], 0.19], speed=0.6)
-robot.move_to_pose([top_pos[0], top_pos[1], grasp_z], speed=0.35)
+robot.move_to_pose([top_pos[0], top_pos[1], 0.18], speed=0.65)
+robot.move_to_pose([top_pos[0], top_pos[1], grasp_z], speed=0.38)
 robot.close_gripper(force=40.0)
-robot.move_to_pose([top_pos[0], top_pos[1], 0.22], speed=0.5)
-robot.move_to_pose([base_pos[0], base_pos[1], 0.22], speed=0.45)
+robot.move_to_pose([top_pos[0], top_pos[1], 0.21], speed=0.50)
+robot.move_to_pose([base_pos[0], base_pos[1], 0.21], speed=0.45)
 robot.move_to_pose([base_pos[0], base_pos[1], stack_z], speed=0.25)
 robot.open_gripper()
-robot.move_to_pose([base_pos[0], base_pos[1], 0.24], speed=0.6)
+robot.move_to_pose([base_pos[0], base_pos[1], 0.22], speed=0.65)
 """
             return (
-                "Computed vertical stack clearance from both bounding boxes for gentle placement.",
+                "Computed vertical stack clearance from both bounding boxes for gentle frictional placement.",
                 code.strip(),
                 None,
             )
 
         # Multi-step obstacle clearing + pick-and-place
+        drop_xy = "[0.22, -0.22]" if is_franka else "[-0.22, 0.16]"
+        grasp_z_min = "0.022" if is_franka else "0.032"
         code = f"""# Verified multi-step reasoning policy: clear yellow obstacle first, then relocate target
 obs = robot.get_object_position("yellow_obstacle")
 tgt = robot.get_object_position("{task.target_object}")
@@ -261,24 +282,24 @@ tgt_sz = robot.get_object_size("{task.target_object}")
 
 # Step 1: Move blocking obstacle out of the target corridor
 robot.open_gripper()
-robot.move_to_pose([obs[0], obs[1], 0.18], speed=0.6)
-robot.move_to_pose([obs[0], obs[1], max(0.032, obs[2])], speed=0.4)
-robot.close_gripper(force=36.0)
+robot.move_to_pose([obs[0], obs[1], 0.17], speed=0.65)
+robot.move_to_pose([obs[0], obs[1], max({grasp_z_min}, obs[2])], speed=0.40)
+robot.close_gripper(force=40.0)
 robot.move_to_pose([obs[0], obs[1], 0.20], speed=0.55)
-robot.move_to_pose([-0.22, 0.16, 0.20], speed=0.55)
-robot.move_to_pose([-0.22, 0.16, 0.045], speed=0.4)
+robot.move_to_pose([{drop_xy[1:-1]}, 0.20], speed=0.55)
+robot.move_to_pose([{drop_xy[1:-1]}, 0.038], speed=0.38)
 robot.open_gripper()
-robot.move_to_pose([-0.22, 0.16, 0.20], speed=0.6)
+robot.move_to_pose([{drop_xy[1:-1]}, 0.20], speed=0.65)
 
 # Step 2: Pick target cube and place onto green goal pad
-robot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.6)
-robot.move_to_pose([tgt[0], tgt[1], max(0.032, tgt[2])], speed=0.4)
-robot.close_gripper(force=38.0)
-robot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.5)
-robot.move_to_pose([goal[0], goal[1], 0.20], speed=0.5)
-robot.move_to_pose([goal[0], goal[1], max(0.045, goal[2] + tgt_sz[2] * 0.55)], speed=0.35)
+robot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.65)
+robot.move_to_pose([tgt[0], tgt[1], max({grasp_z_min}, tgt[2])], speed=0.40)
+robot.close_gripper(force=40.0)
+robot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.50)
+robot.move_to_pose([goal[0], goal[1], 0.20], speed=0.50)
+robot.move_to_pose([goal[0], goal[1], max(0.036, goal[2] + tgt_sz[2] * 0.60)], speed=0.35)
 robot.open_gripper()
-robot.move_to_pose([goal[0], goal[1], 0.22], speed=0.6)
+robot.move_to_pose([goal[0], goal[1], 0.20], speed=0.65)
 """
         reason = (
             "Removed forbidden import per AST audit; generated two-stage obstacle clearance + placement policy."

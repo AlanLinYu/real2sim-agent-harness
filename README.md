@@ -1,20 +1,29 @@
 # Real2Sim Agent Harness
 
-> **面向具身智能的轻量级 Agent Harness、对抗式创建—审计闭环（Creation-Audit Loop）与自动化 Real2Sim 物理校准平台**  
+> **7-DOF Franka Emika Panda 真实接触抓取 · Real-World 4K Physics Video → Meta SAM ViT-B (CUDA) 物理校准 · Gym-Anything 风格创建—审计闭环**  
 > *Inspired by [Gym-Anything for Robotics](https://gym-anything.github.io/robotics/) & [Real2SimLab](https://github.com/Real2SimHub/Real2SimLab)*
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![MuJoCo 3.x](https://img.shields.io/badge/Physics-MuJoCo%203.x-0EA5E9)](https://mujoco.org/)
+[![Franka Panda](https://img.shields.io/badge/Robot-7--DOF%20Franka%20Panda-6366F1)](third_party/franka_emika_panda/)
+[![Meta SAM](https://img.shields.io/badge/Vision-Meta%20SAM%20ViT--B%20CUDA-F59E0B)](src/real2sim/real_video_sam_pipeline.py)
 [![OpenUSD](https://img.shields.io/badge/Scene-OpenUSD%20(.usda)-76B900)](https://openusd.org/)
-[![Tests](https://img.shields.io/badge/pytest-8%2F8%20passed-059669)](#6-自动化测试)
+[![Tests](https://img.shields.io/badge/pytest-9%2F9%20passed-059669)](#6-自动化测试与-ci)
 [![CI](https://img.shields.io/badge/GitHub%20Actions-CI%20Ready-2563EB?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 
-本项目是一个可在普通笔记本 CPU 上开箱即跑、100% 真实物理仿真的开源原型工程，完整实现了具身智能 Agent 工程中的四大核心闭环：
+本项目是一个可在消费级 GPU（实测 NVIDIA RTX 4060 Laptop）或纯 CPU 上完整复现的具身智能 Agent Harness 与 Real2Sim 原型工程，涵盖四大核心能力闭环：
 
-1. **Robot Agent Harness（零样本代码控制 + 三层安全审计闭环）**：多模态大模型（OpenAI 兼容协议，支持离线 `--mock-llm` 演示）直接生成 Python 控制代码指挥机械臂，经 **AST 静态安全审查 → 运行时三维工作空间限幅 → 仿真后物理健康审计（穿透/速度/掉落）** 自动拦截异常并反馈自修复；通过抽象 `BaseSimAdapter`，**上层 Agent 零代码改动即可跨 `MuJoCo` 与 `KinematicMock`（及真机模板）运行**。
-2. **Gym-Anything 风格 5 门控对抗式场景创建—审计闭环（Scene Creation-Audit Loop）**：面向 Coding Agent 自动生成的 MuJoCo MJCF 场景，运行 **编译校验 → 实体完整性 → 初始穿透（`t=0`）→ 重力静置稳定性 → 工作空间可达性与相机视锥可见性** 5 重门控审计，自动拦截穿模/掉落场景并驱动自修复。
-3. **Video-to-Sim 视觉感知、闭环物理校准与数字表亲扩增（对标 `Real2SimLab`）**：直接从 **54 帧 RGB-D 视频像素**（零真值 `qpos` 读取）完成实例分割与 3D 质心追踪（**追踪 RMSE 仅 `1.76 mm`**），自动校准**质量 / 库仑摩擦系数 / 阻尼**（**轨迹 RMSE 降低 `98.9%`**、三屏同步视频 **Mask IoU 从 `11.9%` 提升至 `96.2%`**）；自动导出标准 **OpenUSD (`.usda`) + OBJ + MJCF**，并在无碰撞审计下扩增 **Digital Cousins（数字表亲）** 场景。
-4. **Unified Evaluation Scorecard（Bootstrap 95% 置信区间）& Skill 沉淀复用**：借鉴 Real2SimLab 统一评测理念，一键跨多任务 × 5 随机种子 × 多 Adapter 运行基准测试（含 1,000 次 Bootstrap 95% CI），并将验证通过的策略与校准配置沉淀至 `skills/skill_registry.json`。
+1. **7-DOF Franka Emika Panda 真实摩擦接触抓取 & 可插拔 Agent Harness**：
+   - 基于 Google DeepMind 官方 `mujoco_menagerie/franka_emika_panda` 高精度网格，实现 **7-DOF 阻尼最小二乘逆运动学（DLS-IK + 零空间肘部正则）**、**纯物理椭圆锥摩擦平行夹爪抓取（零瞬移/零外挂吸附）** 以及**第三视角 + 眼在手上（Eye-in-Hand Wrist Cam）双相机同步观测**。
+   - 多模态代码生成智能体（支持 OpenAI 兼容 API `--use-live-gpt` 及确定性离线复现模式）直接输出 Python 控制策略，经 **AST 静态安全审查 → 运行时三维工作空间限幅 → 仿真后物理健康审计（穿透/速度/掉落）** 拦截异常并回传结构化报错自修复；上层 Agent 零代码改动即可跨 `FrankaPandaAdapter`、`MuJoCoTabletopAdapter`、`KinematicMockAdapter` 与真机模板无缝切换。
+2. **真实 4K 物理视频 → Meta SAM ViT-B (CUDA) → MuJoCo 弹性碰撞数字孪生**：
+   - 直接接入 **Google DeepMind Physics-IQ** 公开真实 4K 桌面碰撞视频（`0032_balls-collide`），在 RTX 4060 CUDA 上运行 **Meta SAM ViT-B** 提取逐帧实例掩膜（平均置信度 `0.894`），经标定桌面单应矩阵（Homography）反投至物理坐标系，再通过全局微分进化 + Nelder-Mead 闭环辨识碰撞阻尼（恢复系数）与滚动摩擦参数，**双球碰撞反弹轨迹 RMSE 从 `26.21 cm` 降至 `4.92 cm`（`-81.2%`）**，并导出标准 **OpenUSD (`.usda`)**。
+3. **Gym-Anything 风格 5 门控对抗式场景创建—审计闭环（Scene Creation-Audit Loop）**：
+   - 对 Agent 自动生成的 MuJoCo MJCF 场景运行 **编译校验 → 实体完整性 → 初始穿透（`t=0`）→ 重力静置稳定性 → 工作空间可达性与相机视锥可见性** 5 重门控审计，自动拦截穿模/掉落草稿（`2/5`）并自修复至 `5/5 PASS（pen = 0.00 mm）`。
+4. **合成 RGB-D Video2Sim 闭环、数字表亲扩增 & Unified Benchmark（Bootstrap 95% CI）**：
+   - 完整保留可控真值对照实验（54 帧 RGB-D 视频纯像素 3D 追踪 RMSE `1.76 mm`，闭环校准后轨迹误差降低 `98.9%`、Mask IoU 从 `11.9%` 升至 `96.2%`）；支持一键扩增 **6 组物理无碰撞审计的 Franka 实验室 Digital Cousins**，并支持 3 任务 × 5 随机种子 × Bootstrap 95% CI 基准评测与 Skill 沉淀复用。
+
+> **诚实边界说明**：仓库内预生成的基准表与默认离线演示使用确定性离线策略与本地测试集（无需 API Key 即可 100% 复现）；真实 4K 视频分割使用实测运行的 **Meta SAM ViT-B（RTX 4060 CUDA）**；接入真实多模态 GPT API 仅需在本地 `.env` 填入 API Key 并加上 `--use-live-gpt`（或去掉 `--mock-llm`）。
 
 ---
 
@@ -23,22 +32,21 @@
 ```mermaid
 flowchart LR
     subgraph P1["Track A: Robot Agent Harness (Creation-Audit Loop)"]
-        OBS["RGB-D + Object Poses<br/>(BaseSimAdapter)"] --> LLM["Multimodal Coding Agent<br/>(OpenAI API / Mock)"]
+        OBS["Dual-View RGB-D<br/>(Front + Eye-in-Hand Wrist Cam)"] --> LLM["Multimodal Coding Agent<br/>(OpenAI-Compatible API / Mock)"]
         SK["SkillLibrary<br/>(Retrieve & Distill)"] <--> LLM
         LLM --> AST["1. Static AST Auditor<br/>(Whitelist & Syntax)"]
         AST --> SAFE["2. SafeRobotProxy<br/>(3D Workspace & Force Guard)"]
-        SAFE --> SIM["Pluggable Adapters<br/>MuJoCo / KinematicMock / Real SDK"]
+        SAFE --> SIM["Pluggable BaseSimAdapter<br/>7-DOF Franka / Tabletop / Mock / Real"]
         SIM --> PHYS["3. Physics & Task Auditor<br/>(Penetration / Speed / Goal)"]
         PHYS -- "Fail: Structured Diagnostics" --> LLM
         PHYS -- "Pass: Verified Skill" --> SK
     end
 
-    subgraph P2["Track B: Real2Sim & Digital Cousins Pipeline"]
-        RGBD["Calibrated RGB-D Frame"] --> SEG["Segmentation + Tabletop 3D ROI"]
-        SEG --> POSE["3D Back-Projection & 6D Pose<br/>(Error < 5mm)"]
-        POSE --> SYSID["Closed-Loop Physics SysID<br/>(Mass / Friction / Damping)"]
+    subgraph P2["Track B: Real-World Video → SAM → Real2Sim & Digital Cousins"]
+        VID["Real 4K Video (Physics-IQ)<br/>or Calibrated RGB-D"] --> SAM["Meta SAM ViT-B (RTX 4060 CUDA)<br/>+ Homography / 3D Back-Projection"]
+        SAM --> SYSID["Closed-Loop MuJoCo Physics SysID<br/>(Collision Damping / Friction / Mass)"]
         SYSID --> USD["OpenUSD (.usda) + OBJ + MJCF"]
-        USD --> DC["Audited Digital Cousins<br/>(Collision-Free Layout & Theme)"]
+        USD --> DC["Audited Digital Cousins<br/>(6 Franka Lab Themes, pen ≤ 0.03mm)"]
     end
 ```
 
@@ -46,43 +54,38 @@ flowchart LR
 
 ## 2. 实测视觉效果展示
 
-### 2.1 Video-to-Sim 视觉闭环校准：真实视频 vs. 校准前 vs. 校准后（三屏同步实录）
+### 2.1 7-DOF Franka Emika Panda：实时代码生成 + 腕部双视角 + 真实摩擦抓取（实录）
 
-> 仅输入 **54 帧 RGB-D 视频像素**（不读取任何仿真真值 `qpos`），视觉 3D 追踪 RMSE 仅 **`1.76 mm`**；闭环物理校准后，轨迹误差从 **`17.90 cm` 降至 `0.20 cm`（`-98.9%`）**，全视频像素级 **Mask IoU 从 `11.9%` 跃升至 `96.2%`**。
+> 官方 7-DOF Franka Panda 模型经真实 DLS-IK 与椭圆锥接触摩擦完成 **单目标抓放（`target_xy_err = 0.3 cm`）**、**精密叠木块（`xy_dist = 0.2 cm, dz = 4.6 cm`）** 与 **多步清障抓放（`obstacle_cleared = True, target_xy_err = 0.3 cm`）**；左下角同步显示眼在手上（Eye-in-Hand）腕部实时画面，右侧实时展示 Agent 生成代码与 Creation-Audit 日志。
 
-![Video2Sim Side by Side Calibration](assets/real2sim_side_by_side.gif)
+![Franka 7-DOF Showcase Hero](assets/franka_showcase_hero.gif)
 
-### 2.2 Gym-Anything 风格：5 门控对抗式场景创建—审计自修复闭环
+### 2.2 真实 4K 物理视频 → Meta SAM ViT-B（RTX 4060 CUDA）→ MuJoCo 弹性碰撞校准
 
-> 第 1 轮草稿触发 `INITIAL_PENETRATION (31.0mm)` + `UNSTABLE_SETTLE (dropped=['yellow_obstacle'])` + `REACH_OR_VISIBILITY_FAIL`（`2/5` 拦截）→ Agent 依据结构化审计报告自动修复，第 2 轮达成 **`5/5 AUDIT PASS`（`pen = 0.00 mm`）**。
+> 直接处理 Google DeepMind Physics-IQ 公开实拍视频 `0032_balls-collide`（47 帧碰撞区间，SAM 平均置信度 `0.894`）；经全局微分进化 + Nelder-Mead 联合辨识碰撞阻尼（`0.1713`）与滚动摩擦（`0.0292`），双球真实碰撞反弹轨迹 **RMSE 从 `26.21 cm` 降至 `4.92 cm`（`-81.2%`）**，同步导出 OpenUSD `.usda` 与 1080p 三联屏对照视频。
 
-![Adversarial Scene Creation Audit](assets/scene_creation_audit.png)
+![Real Video SAM Physics Calibration](assets/real_sam_calibration.png)
 
-### 2.3 Robot Agent Harness：异常拦截 → 自修复 → 零样本操作执行（MuJoCo 实录）
+### 2.3 约束保持的数字表亲扩增（6 组 7-DOF Franka 实验室变体，全量物理审计通过）
 
-| 单目标抓放（第 1 轮工作空间 Z 越界被拦截 → 第 2 轮自修复成功） | 多步清障抓放（第 1 轮非法 `import os` 被 AST 拦截 → 第 2 轮先清障再抓取） |
+> 在保持力学与可达性约束的前提下，自动扩增现代石板灰、温暖白桦木、暗黑石墨、洁净室纯白、工业精钢、薄荷绿工坊 6 套不同材质、光照与无碰撞物体布局场景，**6/6 通过静力穿透审计（`pen = 0.03 mm`）**。
+
+![Franka Digital Cousins Gallery](assets/franka_digital_cousins_grid.png)
+
+### 2.4 Gym-Anything 风格 5 门控场景创建—审计自修复 & RGB-D Video2Sim 真值对照
+
+> - **5 门控场景审计闭环**：第 1 轮草稿触发 `INITIAL_PENETRATION (31.0mm)` + `UNSTABLE_SETTLE` + `REACH_OR_VISIBILITY_FAIL`（`2/5` 拦截）→ 第 2 轮依据结构化报错自动修复至 **`5/5 AUDIT PASS`（`pen = 0.00 mm`）**。
+> - **可控真值 RGB-D Video2Sim**：仅读取 54 帧 RGB-D 像素（零 `qpos` 访问），3D 视觉追踪 RMSE 仅 `1.76 mm`，校准后轨迹 RMSE 从 `17.90 cm` 降至 `0.20 cm`（`-98.9%`），全视频 **Mask IoU 从 `11.9%` 跃升至 `96.2%`**。
+
+| 5 门控场景创建—审计自修复闭环 | RGB-D Video2Sim 三屏同步对照（真值 vs 校准前 vs 校准后） |
 | :---: | :---: |
-| ![Pick and Place Demo](assets/harness_pick_place.gif) | ![Obstacle Clear Demo](assets/harness_obstacle_clear.gif) |
-
-### 2.4 Real2Sim 视觉感知：RGB-D → 实例分割 → 3D 点云反投影与 6D 位姿估计
-
-> 实测 3D 质心估计误差：`red_cube = 0.40 cm`、`blue_cube = 0.49 cm`、`green_pad = 0.46 cm`（全部 `< 5 mm`）。
-
-![Real2Sim Perception Pipeline](assets/real2sim_perception.png)
-
-### 2.5 闭环物理参数校准收敛曲线 & 约束保持的数字表亲扩增
-
-> 两阶段“粗网格逃离静摩擦死区 + Nelder-Mead 精修”仅用 **113 次仿真 rollout** 将轨迹 RMSE 从 **13.02 cm 降至 0.19 cm（-98.5%）**；扩增的 6 组 Digital Cousins 全部通过 `pen = 0.00 mm` 静力无碰撞审计并导出标准 OpenUSD `.usda`。
-
-![Physics Calibration Report](assets/calibration_report.png)
-
-![Digital Cousins Grid](assets/digital_cousins_grid.png)
+| ![Adversarial Scene Creation Audit](assets/scene_creation_audit.png) | ![Video2Sim Side by Side Calibration](assets/real2sim_side_by_side.gif) |
 
 ---
 
 ## 3. Unified Evaluation Scorecard（跨 Adapter + Bootstrap 95% CI）
 
-运行 `python scripts/eval_benchmark.py`（覆盖 `pick_and_place`、`stack_blocks`、`obstacle_clear` 3 类任务 × **5 随机种子** × 2 套底层 Adapter，1,000 次非参数 Bootstrap 重采样）：
+运行 `python scripts/eval_benchmark.py`（覆盖 `pick_and_place`、`stack_blocks`、`obstacle_clear` 3 类任务 × **5 随机种子** × 2 套底座，1,000 次非参数 Bootstrap 95% 置信区间）：
 
 | Adapter | Regime | Episodes | 1st-Try (95% CI) | Final Success | Avg Attempts (95% CI) | Safety Interceptions | Skill Hits |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -97,7 +100,7 @@ flowchart LR
 
 ## 4. 快速开始（Quick Start）
 
-### 安装依赖（Python 3.10+）
+### 安装基础依赖（Python 3.10+）
 ```bash
 git clone https://github.com/AlanLinYu/real2sim-agent-harness.git
 cd real2sim-agent-harness
@@ -106,26 +109,33 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 一键运行三大核心管线（无需 API Key 即可离线复现）
+### 一键复现核心管线
 ```bash
-# 1. 运行 Robot Agent Harness 零样本控制 + 安全审计自修复 Demo（录制 GIF）
-python scripts/run_harness_demo.py --task pick_and_place --adapter mujoco --mock-llm --no-skill-retrieval --save-gif assets/harness_pick_place.gif
+# 1. 运行 7-DOF Franka Panda Agent Harness（默认离线复现，零 API 费用）
+python scripts/run_harness_demo.py --task pick_and_place --adapter franka --mock-llm --no-skill-retrieval --save-gif outputs/franka_demo.gif
 
-# 2. 运行 Video-to-Sim 三屏视频校准 + Gym-Anything 5 门控场景创建审计闭环
+# 2. 运行真实 4K Physics-IQ 视频 + Meta SAM ViT-B (CUDA) 物理校准（需安装 torch + segment-anything 与 SAM 权重）
+python scripts/run_real_video_sam_demo.py --sam-ckpt /path/to/sam_vit_b_01ec64.pth
+
+# 3. 一键合成完整 1080p 演示视频（48.8s @ 24fps, 严格 1920x1080 yuv420p）
+python scripts/build_showcase_video.py
+
+# 4. 运行 5 门控场景审计、合成 RGB-D Real2Sim 与跨 Adapter 基准评测
 python scripts/run_video2sim_and_audit_demo.py
-
-# 3. 运行 Real2Sim 视觉感知 + 物理参数校准 + OpenUSD 导出 + 数字表亲扩增
 python scripts/run_real2sim_demo.py
-
-# 4. 运行跨 Adapter Unified Benchmark Scorecard（含 Bootstrap 95% CI）
 python scripts/eval_benchmark.py
 ```
 
-### 接入真实多模态大模型 API（OpenAI / DeepSeek / Qwen-VL / Gemini 等）
+### 接入真实多模态 GPT / VLM API
 ```bash
 cp .env.example .env
-# 在 .env 中填入 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL，然后去掉 --mock-llm 参数即可：
-python scripts/run_harness_demo.py --task obstacle_clear --adapter mujoco --save-gif outputs/live_llm_demo.gif
+# 在 .env 中填入 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL（切勿提交 .env 到 Git）：
+
+# 方式 A：单任务调用真实多模态模型控制 7-DOF Franka Panda
+python scripts/run_harness_demo.py --task obstacle_clear --adapter franka --save-gif outputs/live_gpt_franka.gif
+
+# 方式 B：用真实 GPT API 端到端重录整条 1080p 演示视频（主视角 + 腕部双图输入大模型）
+python scripts/build_showcase_video.py --use-live-gpt
 ```
 
 ---
@@ -134,45 +144,56 @@ python scripts/run_harness_demo.py --task obstacle_clear --adapter mujoco --save
 
 ```text
 real2sim-agent-harness/
-├── assets/                          # 实测生成的 GIF 动图与科研可视化图表
+├── assets/                                # 实测生成的 GIF 动图与科研可视化图表
 ├── configs/
-│   ├── workspace_bounds.yaml        # 三维安全工作空间、夹爪力限幅与导入白名单
-│   └── real2sim_config.yaml         # Real2Sim 相机、物理校准搜索范围与数字表亲配置
-├── skills/
-│   └── skill_registry.json          # 自动沉淀的已验证 Manipulation & Real2Sim Skills
+│   ├── franka_workspace_bounds.yaml       # 7-DOF Franka 安全工作空间与夹爪力限幅
+│   ├── workspace_bounds.yaml              # 通用桌面安全边界与 AST 导入白名单
+│   └── real2sim_config.yaml               # Real2Sim 相机、物理校准搜索范围与数字表亲配置
+├── third_party/franka_emika_panda/        # 官方 DeepMind mujoco_menagerie Franka Panda 网格与 MJCF（Apache-2.0）
+├── skills/                                # 自动沉淀的已验证 Manipulation & Real2Sim Skills
 ├── src/
 │   ├── harness/
-│   │   ├── types.py                 # ObjectState / TaskSpec / AuditReport / SkillRecord
-│   │   ├── base_adapter.py          # 跨仿真与真机统一抽象接口 BaseSimAdapter
-│   │   ├── safety_sandbox.py        # AST 静态审查 + SafeRobotProxy + 物理健康审计
-│   │   ├── llm_client.py            # OpenAI 兼容多模态客户端 + 离线确定性 Mock 策略
-│   │   ├── skill_library.py         # Skill 持久化存储与跨任务检索复用
-│   │   └── agent_loop.py            # Creation-Audit-Execute-Distill 主闭环
+│   │   ├── types.py                       # ObjectState / TaskSpec / AuditReport / SkillRecord
+│   │   ├── base_adapter.py                # 跨仿真与真机统一抽象接口 BaseSimAdapter
+│   │   ├── safety_sandbox.py              # AST 静态审查 + SafeRobotProxy + 物理健康审计
+│   │   ├── scene_auditor.py               # Gym-Anything 风格 5 门控 MJCF 场景创建—审计闭环
+│   │   ├── llm_client.py                  # OpenAI 兼容双图多模态客户端 + 离线确定性 Mock 策略
+│   │   ├── skill_library.py               # Skill 持久化存储与跨任务检索复用
+│   │   └── agent_loop.py                  # Creation-Audit-Execute-Distill 主闭环
 │   ├── adapters/
-│   │   ├── mujoco_tabletop.py       # MuJoCo 刚体仿真与 RGB-D 渲染适配层
-│   │   ├── kinematic_mock.py        # 纯 NumPy 轻量运动学适配层（验证零改动跨平台）
-│   │   └── real_robot_template.py   # 真机 SDK / ROS 2 适配与硬件急停标准模板
+│   │   ├── franka_panda.py                # 7-DOF Franka Panda DLS-IK + 真实摩擦接触 + 双相机适配层
+│   │   ├── mujoco_tabletop.py             # 轻量桌面 MuJoCo 仿真适配层
+│   │   ├── kinematic_mock.py              # 纯 NumPy 轻量运动学适配层（验证零改动跨平台）
+│   │   └── real_robot_template.py         # 真机 SDK / ROS 2 适配与硬件急停标准模板
 │   ├── real2sim/
-│   │   ├── perception.py            # RGB-D 分割、桌面 ROI 滤波与 3D 点云 6D 位姿估计
-│   │   ├── usd_builder.py           # OpenUSD (.usda) + Trimesh OBJ + MJCF 资产构建器
-│   │   ├── physics_calibrator.py    # Real-vs-Sim 轨迹物理参数闭环校准（Mass/Friction/Damping）
-│   │   └── digital_cousins.py       # 碰撞/稳定审计驱动的 Digital Cousins 场景扩增器
-│   └── utils/recorder.py            # HUD 标注与 GIF 导出工具
-├── scripts/                         # 一键运行与评测脚本
-└── tests/                           # pytest 自动化验证套件
+│   │   ├── real_video_sam_pipeline.py     # Physics-IQ 4K 真实视频 → Meta SAM ViT-B (CUDA) → MuJoCo 碰撞校准
+│   │   ├── video_tracker.py               # 合成 RGB-D 纯视觉 3D 追踪与三屏 Mask IoU 对照
+│   │   ├── perception.py                  # RGB-D 分割、桌面 ROI 滤波与 3D 点云 6D 位姿估计
+│   │   ├── usd_builder.py                 # OpenUSD (.usda) + Trimesh OBJ + MJCF 资产构建器
+│   │   ├── physics_calibrator.py          # Real-vs-Sim 轨迹物理参数闭环校准（Mass/Friction/Damping）
+│   │   └── digital_cousins.py             # 碰撞/稳定审计驱动的 Digital Cousins 场景扩增器
+│   └── utils/recorder.py                  # HUD 标注与 GIF 导出工具
+├── scripts/
+│   ├── build_showcase_video.py            # 一键生成 1080p 演示视频（支持 --use-live-gpt）
+│   ├── run_real_video_sam_demo.py         # 真实 4K Physics-IQ 视频 + SAM ViT-B CUDA 校准入口
+│   ├── run_harness_demo.py                # Robot Agent Harness CLI 入口（支持 franka/mujoco/mock）
+│   ├── run_video2sim_and_audit_demo.py    # 合成 Video2Sim + 5 门控场景审计入口
+│   ├── run_real2sim_demo.py               # RGB-D 感知 + 校准 + OpenUSD + 表亲入口
+│   └── eval_benchmark.py                  # 跨 Adapter 统一评测（Bootstrap 95% CI）
+└── tests/                                 # pytest 9 项端到端自动化验证套件
 ```
 
 ---
 
-## 6. 自动化测试
+## 6. 自动化测试与 CI
 
 ```bash
 pytest -v
 ```
 
-已覆盖 8 项核心自动化测试并全部通过（`8 passed`），并已配置 [GitHub Actions CI](.github/workflows/ci.yml) 自动回归：
-- AST 静态安全沙箱拦截（禁止 `os` / `subprocess` / `eval` / `open` / dunder 越权访问）
-- 运行时三维工作空间越界拦截（`WorkspaceBoundaryError`）
+已覆盖 **9 项核心自动化测试并全部通过（`9 passed`）**，并已配置 [GitHub Actions CI](.github/workflows/ci.yml) 在每次 Push / PR 自动回归：
+- **7-DOF Franka Emika Panda 真实摩擦抓取、安全拦截自修复与眼在手上腕部相机非黑屏回归验证**
+- AST 静态安全沙箱拦截（禁止 `os` / `subprocess` / `eval` / `open` / dunder 越权访问）与运行时三维工作空间越界拦截
 - `KinematicMockAdapter` 与 `MuJoCoTabletopAdapter` 双底座下的自修复闭环与 Skill 零样本复用
 - Real2Sim 3D 位姿精度（实测 `< 0.5 cm`）、物理校准降幅（实测 `98.5%`）、OpenUSD `.usda` 语法完整性与 Digital Cousins 无碰撞审计
 - Video-to-Sim 纯视频 3D 追踪（`1.76 mm` RMSE）与全视频 Mask IoU 跃升（`11.9% -> 96.2%`）
@@ -180,6 +201,8 @@ pytest -v
 
 ---
 
-## License
+## Third-Party Assets & License
 
-MIT License
+- 本项目源码采用 **MIT License**。
+- `third_party/franka_emika_panda/` 源自 Google DeepMind [mujoco_menagerie](https://github.com/google-deepmind/mujoco_menagerie)（Apache-2.0 License，详见其目录内 `LICENSE`）。
+- 第一幕真实 4K 视频实验数据源自 Google DeepMind 公开基准 [Physics-IQ](https://physics-iq.github.io/)（运行时按需下载，不随仓库提交）。

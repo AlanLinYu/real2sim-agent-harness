@@ -1,0 +1,78 @@
+{
+  "version": "1.0",
+  "count": 3,
+  "skills": [
+    {
+      "skill_id": "manip_pick_and_place",
+      "name": "Manipulation Skill: pick_and_place",
+      "category": "manipulation",
+      "description": "Using the 7-DOF Franka Panda arm, pick up the red_cube and place it neatly onto the green_pad.",
+      "tags": [
+        "manipulation",
+        "pick_and_place",
+        "red_cube",
+        "verified"
+      ],
+      "code_or_config": "# Verified zero-shot pick-and-place policy (adapter-agnostic)\ntgt = robot.get_object_position(\"red_cube\")\ngoal = robot.get_object_position(\"green_pad\")\ntgt_size = robot.get_object_size(\"red_cube\")\n\ngrasp_z = max(0.022, tgt[2])\nplace_z = max(0.036, goal[2] + tgt_size[2] * 0.60)\n\nrobot.open_gripper()\nrobot.move_to_pose([tgt[0], tgt[1], 0.17], speed=0.65)\nrobot.move_to_pose([tgt[0], tgt[1], grasp_z], speed=0.40)\nrobot.close_gripper(force=40.0)\nrobot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.50)\nrobot.move_to_pose([goal[0], goal[1], 0.20], speed=0.50)\nrobot.move_to_pose([goal[0], goal[1], place_z], speed=0.35)\nrobot.open_gripper()\nrobot.move_to_pose([goal[0], goal[1], 0.20], speed=0.65)",
+      "verified_metrics": {
+        "adapter": "franka_panda_mujoco",
+        "attempts_needed": 2,
+        "physics_audit": {
+          "num_contacts": 8,
+          "max_penetration_m": 2.9e-05,
+          "max_object_speed_mps": 0.0,
+          "out_of_table_objects": []
+        }
+      },
+      "created_at": "2026-12-18T09:20:16.334584+00:00"
+    },
+    {
+      "skill_id": "manip_stack_blocks",
+      "name": "Manipulation Skill: stack_blocks",
+      "category": "manipulation",
+      "description": "Using the 7-DOF Franka Panda arm, pick up the blue_cube and stack it stably on top of the red_cube.",
+      "tags": [
+        "blue_cube",
+        "manipulation",
+        "stack_blocks",
+        "verified"
+      ],
+      "code_or_config": "# Verified zero-shot block stacking policy\ntop_pos = robot.get_object_position(\"blue_cube\")\nbase_pos = robot.get_object_position(\"red_cube\")\ntop_sz = robot.get_object_size(\"blue_cube\")\nbase_sz = robot.get_object_size(\"red_cube\")\n\ngrasp_z = max(0.022, top_pos[2])\nstack_z = base_pos[2] + base_sz[2] * 0.5 + top_sz[2] * 0.5 + 0.004\n\nrobot.open_gripper()\nrobot.move_to_pose([top_pos[0], top_pos[1], 0.18], speed=0.65)\nrobot.move_to_pose([top_pos[0], top_pos[1], grasp_z], speed=0.38)\nrobot.close_gripper(force=40.0)\nrobot.move_to_pose([top_pos[0], top_pos[1], 0.21], speed=0.50)\nrobot.move_to_pose([base_pos[0], base_pos[1], 0.21], speed=0.45)\nrobot.move_to_pose([base_pos[0], base_pos[1], stack_z], speed=0.25)\nrobot.open_gripper()\nrobot.move_to_pose([base_pos[0], base_pos[1], 0.22], speed=0.65)",
+      "verified_metrics": {
+        "adapter": "franka_panda_mujoco",
+        "attempts_needed": 1,
+        "physics_audit": {
+          "num_contacts": 8,
+          "max_penetration_m": 4.7e-05,
+          "max_object_speed_mps": 0.0,
+          "out_of_table_objects": []
+        }
+      },
+      "created_at": "2026-12-18T09:19:00.843315+00:00"
+    },
+    {
+      "skill_id": "manip_obstacle_clear",
+      "name": "Manipulation Skill: obstacle_clear",
+      "category": "manipulation",
+      "description": "First pick and relocate the yellow_obstacle to the back-left corner [0.22, -0.22], then pick red_cube and place it onto green_pad.",
+      "tags": [
+        "manipulation",
+        "obstacle_clear",
+        "red_cube",
+        "verified"
+      ],
+      "code_or_config": "# Verified multi-step reasoning policy: clear yellow obstacle first, then relocate target\nobs = robot.get_object_position(\"yellow_obstacle\")\ntgt = robot.get_object_position(\"red_cube\")\ngoal = robot.get_object_position(\"green_pad\")\ntgt_sz = robot.get_object_size(\"red_cube\")\n\n# Step 1: Move blocking obstacle out of the target corridor\nrobot.open_gripper()\nrobot.move_to_pose([obs[0], obs[1], 0.17], speed=0.65)\nrobot.move_to_pose([obs[0], obs[1], max(0.022, obs[2])], speed=0.40)\nrobot.close_gripper(force=40.0)\nrobot.move_to_pose([obs[0], obs[1], 0.20], speed=0.55)\nrobot.move_to_pose([0.22, -0.22, 0.20], speed=0.55)\nrobot.move_to_pose([0.22, -0.22, 0.038], speed=0.38)\nrobot.open_gripper()\nrobot.move_to_pose([0.22, -0.22, 0.20], speed=0.65)\n\n# Step 2: Pick target cube and place onto green goal pad\nrobot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.65)\nrobot.move_to_pose([tgt[0], tgt[1], max(0.022, tgt[2])], speed=0.40)\nrobot.close_gripper(force=40.0)\nrobot.move_to_pose([tgt[0], tgt[1], 0.20], speed=0.50)\nrobot.move_to_pose([goal[0], goal[1], 0.20], speed=0.50)\nrobot.move_to_pose([goal[0], goal[1], max(0.036, goal[2] + tgt_sz[2] * 0.60)], speed=0.35)\nrobot.open_gripper()\nrobot.move_to_pose([goal[0], goal[1], 0.20], speed=0.65)",
+      "verified_metrics": {
+        "adapter": "franka_panda_mujoco",
+        "attempts_needed": 2,
+        "physics_audit": {
+          "num_contacts": 8,
+          "max_penetration_m": 2.9e-05,
+          "max_object_speed_mps": 0.0,
+          "out_of_table_objects": []
+        }
+      },
+      "created_at": "2026-12-18T09:19:09.253607+00:00"
+    }
+  ]
+}

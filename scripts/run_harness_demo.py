@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.adapters import BUILTIN_TASKS, KinematicMockAdapter, MuJoCoTabletopAdapter
+from src.adapters import BUILTIN_TASKS, FRANKA_TASKS, FrankaPandaAdapter, KinematicMockAdapter, MuJoCoTabletopAdapter
 from src.harness import (
     MultimodalLLMClient,
     RobotAgentHarness,
@@ -34,9 +34,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--adapter",
-        choices=["mujoco", "kinematic_mock"],
-        default="mujoco",
-        help="Underlying simulator adapter",
+        choices=["franka", "mujoco", "kinematic_mock"],
+        default="franka",
+        help="Underlying simulator adapter (default: 7-DOF Franka Emika Panda)",
     )
     parser.add_argument(
         "--mock-llm",
@@ -48,19 +48,34 @@ def main() -> None:
     parser.add_argument("--no-skill-retrieval", action="store_true")
     args = parser.parse_args()
 
-    bounds = WorkspaceBounds.from_yaml(ROOT / "configs" / "workspace_bounds.yaml")
-    sandbox = SafetySandbox(bounds=bounds)
-    skills = SkillLibrary(ROOT / "skills" / "skill_registry.json")
-
-    if args.adapter == "mujoco":
+    if args.adapter == "franka":
+        bounds = WorkspaceBounds.from_yaml(ROOT / "configs" / "franka_workspace_bounds.yaml")
+        skills = SkillLibrary(ROOT / "skills" / "franka_skill_registry.json")
+        adapter = FrankaPandaAdapter(
+            record_video=bool(args.save_gif),
+            render_width=640,
+            render_height=440,
+            record_wrist=False,
+            frame_stride=12,
+        )
+        task = FRANKA_TASKS[args.task]
+    elif args.adapter == "mujoco":
+        bounds = WorkspaceBounds.from_yaml(ROOT / "configs" / "workspace_bounds.yaml")
+        skills = SkillLibrary(ROOT / "skills" / "skill_registry.json")
         adapter = MuJoCoTabletopAdapter(
             record_video=bool(args.save_gif),
             render_width=480,
             render_height=360,
             frame_stride=6,
         )
+        task = BUILTIN_TASKS[args.task]
     else:
+        bounds = WorkspaceBounds.from_yaml(ROOT / "configs" / "workspace_bounds.yaml")
+        skills = SkillLibrary(ROOT / "skills" / "skill_registry.json")
         adapter = KinematicMockAdapter()
+        task = BUILTIN_TASKS[args.task]
+
+    sandbox = SafetySandbox(bounds=bounds)
 
     llm = MultimodalLLMClient(
         mock_mode=args.mock_llm,
@@ -77,7 +92,6 @@ def main() -> None:
         auto_distill_skill=True,
     )
 
-    task = BUILTIN_TASKS[args.task]
     print(f"[Harness] Running task='{task.scene_preset}' on adapter='{adapter.adapter_name}' (mock_llm={args.mock_llm})")
     report = harness.run_task(task, seed=args.seed)
 
@@ -93,7 +107,7 @@ def main() -> None:
             f"| feedback={step['task_feedback']}"
         )
 
-    if args.save_gif and args.adapter == "mujoco":
+    if args.save_gif and args.adapter in ("mujoco", "franka"):
         raw_frames = adapter.get_recorded_frames()
         if raw_frames:
             # Downsample slightly for smooth, compact GitHub-friendly GIF

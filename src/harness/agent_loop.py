@@ -63,12 +63,21 @@ class RobotAgentHarness:
             self.adapter.clear_recorded_frames()
 
             rgb, _ = self.adapter.get_rgb_depth()
+            wrist_rgb = (
+                self.adapter.get_wrist_rgb()
+                if hasattr(self.adapter, "get_wrist_rgb")
+                else None
+            )
+            b = self.sandbox.bounds
+            ws_desc = f"x in [{b.x_min}, {b.x_max}], y in [{b.y_min}, {b.y_max}], z in [{b.z_min}, {b.z_max}]"
             scene_objs = {k: v.to_dict() for k, v in self.adapter.get_scene_objects().items()}
 
             reasoning, code, used_skill_id = self.llm.generate_policy(
                 task=task,
                 scene_objects=scene_objs,
                 rgb_frame=rgb,
+                wrist_frame=wrist_rgb,
+                workspace_desc=ws_desc,
                 retrieved_skills=retrieved_skills,
                 previous_feedback=previous_feedback,
                 attempt=attempt,
