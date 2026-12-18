@@ -9,15 +9,15 @@
 [![Franka Panda](https://img.shields.io/badge/Robot-7--DOF%20Franka%20Panda-6366F1)](third_party/franka_emika_panda/)
 [![Meta SAM](https://img.shields.io/badge/Vision-Meta%20SAM%20ViT--B%20CUDA-F59E0B)](src/real2sim/real_video_sam_pipeline.py)
 [![OpenUSD](https://img.shields.io/badge/Scene-OpenUSD%20(.usda)-76B900)](https://openusd.org/)
-[![Tests](https://img.shields.io/badge/pytest-11%2F11%20passed-059669)](#6-自动化测试与-ci)
+[![Tests](https://img.shields.io/badge/pytest-12%2F12%20passed-059669)](#6-自动化测试与-ci)
 [![CI](https://img.shields.io/badge/GitHub%20Actions-CI%20Ready-2563EB?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 
 本项目是一个可在消费级 GPU（实测 NVIDIA RTX 4060 Laptop）上完整跑通的具身智能 **Agent Harness + 自动化 Real2Sim** 开源工程，完整覆盖五大核心闭环：
 
-1. **端到端统一闭环：`单张真实室内照片 → SAM → GPT-6.3-Astra (xhigh) × Blender 4.2 → OpenUSD & 3D Mesh 桥接 → MuJoCo 7-DOF Franka 实景抓取`（Unified Pipeline — NEW）**：
-   - **视觉先验**：RTX 4060 **Meta SAM ViT-B** 在 `3.45s` 内提取 16 个室内区域（平均 IoU `0.944`）；
-   - **xhigh 视觉自修复重建**：真实 **`gpt-6.3-astra (reasoning_effort="xhigh")`** 经 5 轮视觉对比自修复（含三阶段分治建模升级与 4 次真实 AST/API 报错自修复），零外部资产库纯 `bpy` 代码建出含 **503 个精细 3D Mesh（弯曲剑形植物、5 头花瓣吊灯、细分沙发抱枕、折射玻璃茶几、橡木拼缝地板与 3 个 Franka 可抓取桌面小物）** 的写实北欧客厅，原生导出 **OpenUSD (`.usda`)** 与 4 套室内光照 Digital Cousins；
-   - **零畸变 3D 桥接与客厅实景机械臂操作**：自动将 Blender 客厅按 37 组多材质 Z-up 三角网格导入 MuJoCo（100 步重力静置审计 `max_pen = 0.029 mm`、`0 drops`），并在茶几前安装官方 **7-DOF Franka Panda**；随后由 **`gpt-6.3-astra (xhigh)`** 零样本编写控制代码，经真实 Attempt 1 静态 AST 报错拦截 → Attempt 2 自主修复，用**纯接触摩擦平行夹爪将茶几上的翡翠绿陶瓷花瓶稳稳抓起、跨过黄铜烛台、精准放至胡桃木方托盘中心（`xy_err = 0.6 cm`）**！
+1. **端到端统一闭环：`单张真实室内照片 → SAM → GPT-6.3-Astra (xhigh) × Blender 4.2 → OpenUSD & MuJoCo 7-DOF Franka 真物理抓取 → Cycles RTX 电影级光追重放`（V2.3 Unified Pipeline — NEW）**：
+   - **视觉先验 + 透视矫正贴图**：RTX 4060 **Meta SAM ViT-B** 在 `3.45s` 内提取 16 个室内区域（平均 IoU `0.944`），并通过单应性透视矫正（`cv2.warpPerspective`）直接从实拍图提取 6 幅北欧挂画真实纹理；
+   - **Codex 风格 `/v1/responses` 流式 `xhigh` 两阶段模块化重建**：原生接入 OpenAI `/v1/responses` 推理流（`reasoning={"effort": "xhigh", "summary": "auto"}`，杜绝高思考强度下的长连接超时与截断），经 Phase-1 广角斜角建筑空间反演 + Phase-2 三模块分治建模 + 视觉自检精修（累计深度思考 **`66,783` reasoning tokens**、**2,654 行纯 `bpy` 代码零外挂资产库**），将实拍北欧客厅复刻至 **色彩分布相关性 `0.866`、空间网格对齐度 `0.927`、综合视觉分 `78.3/100`**，并原生导出 **OpenUSD (`.usda`)** 与 4 套室内光照 Digital Cousins；
+   - **MuJoCo 真接触物理 + Cycles RTX OPTIX 联合光追重放**：自动将 V2.3 Blender 客厅按 48 组多材质 Z-up 网格无畸变桥接进 MuJoCo（静置审计 `max_pen = 0.029 mm`、`0 drops`），自动按斜角布局在茶几旁安装官方 **7-DOF Franka Panda**；在线 **`gpt-6.3-astra (xhigh)`** 零样本首轮一次通过（`33.9s`，46 行策略），以纯接触摩擦抓起翡翠绿花瓶精准放至胡桃木托盘（**`xy_err = 1.1 cm`**），并录制 **149 帧真实 MuJoCo 6D 物理位姿轨迹**反驱 Blender 4.2 Cycles RTX OPTIX 渲染（含透明玻璃茶几光追反射与眼在手上光追腕部相机）！
 2. **7-DOF Franka Emika Panda 真实摩擦接触抓取 & 可插拔 Agent Harness（Track A）**：
    - 基于 Google DeepMind 官方 `mujoco_menagerie/franka_emika_panda` 高精度网格，实现 **7-DOF 阻尼最小二乘逆运动学（DLS-IK + 零空间肘部正则）**、**纯物理椭圆锥摩擦平行夹爪抓取（零瞬移/零外挂吸附）** 以及**第三视角 + 眼在手上（Eye-in-Hand Wrist Cam）双相机同步观测**。
    - 多模态代码生成智能体（支持 OpenAI 兼容 API `--use-live-gpt` 及确定性离线复现模式）直接输出 Python 控制策略，经 **AST 静态安全审查 → 运行时三维工作空间限幅 → 仿真后物理健康审计（穿透/速度/掉落）** 拦截异常并回传结构化报错自修复；上层 Agent 零代码改动即可跨 `FrankaPandaAdapter`、`MuJoCoTabletopAdapter`、`KinematicMockAdapter` 与真机模板无缝切换。
@@ -62,24 +62,24 @@ flowchart LR
 
 ## 2. 实测视觉效果展示
 
-### 2.0 端到端全链路闭环：真实客厅照 → `GPT-6.3-Astra (xhigh)` × Blender 4.2 → MuJoCo 7-DOF Franka 实景抓取
+### 2.0 端到端全链路闭环：真实客厅照 → `GPT-6.3-Astra (xhigh)` × Blender 4.2 → MuJoCo 7-DOF Franka 真物理抓取 → Cycles RTX 光追重放
 
-> **真正把“自动建仿（Real2Sim）”与“机械臂代码操控（Agent Harness）”打通为一条闭环**：单张真实客厅照片经 RTX 4060 SAM 提取先验 → `gpt-6.3-astra (xhigh)` 5 轮视觉对比自修复在 Blender 4.2 中建出 503-Mesh 写实客厅与 3 个机械臂可抓小物（原生导出 OpenUSD `.usda`）→ 37 组多材质 3D 网格无畸变桥接进 MuJoCo（`max_pen = 0.029 mm`）→ **`gpt-6.3-astra (xhigh)` 经真实 Attempt 1 静态 AST 拦截自修复后，在 Attempt 2 零样本指挥 7-DOF Franka 在刚刚重建的北欧客厅玻璃茶几上完成真实摩擦抓取（翡翠绿花瓶 → 胡桃木托盘，`xy_err = 0.6 cm`）**！
+> **把“自动建仿（Real2Sim）”与“机械臂代码操控（Agent Harness）”打通为电影级视觉与真物理闭环**：单张真实客厅照片经 RTX 4060 SAM 提取先验 + 6 幅挂画实拍透视矫正 → `gpt-6.3-astra (xhigh, /v1/responses)` 两阶段分治建仿与视觉自检精修（累计 `66,783` reasoning tokens、2,654 行纯 `bpy` 脚本零外挂 3D 资产库，**色彩相关性 `0.866`、空间网格对齐 `0.927`、综合 `78.3/100`**，原生导出 OpenUSD `.usda`）→ 48 组多材质 Z-up 网格无畸变桥接进 MuJoCo（`max_pen = 0.029 mm`）→ **`gpt-6.3-astra (xhigh)` 零样本首轮一次通过（`33.9s`），指挥 7-DOF Franka 在重构客厅玻璃茶几上完成纯接触摩擦抓取（`xy_err = 1.1 cm`），并用真实 MuJoCo 149 帧 6D 物理位姿反驱 Blender 4.2 Cycles RTX OPTIX 联合光追重放**！
 
 ![Unified Blender to MuJoCo Bridge](assets/unified_end2end_bridge.png)
 
 ![Unified Living Room Franka Manipulation](assets/unified_living_room_franka.gif)
 
-| 阶段 | 模型 / 工具 | 关键实测指标 | 真实自修复 / 审计记录 |
+| 阶段 | 模型 / 工具 | 关键实测指标 | 工程亮点与审计记录 |
 |---|---|---|---|
-| **Stage 1：视觉先验** | Meta SAM ViT-B (RTX 4060) | 16 个室内区域，Mean IoU **`0.944`**，耗时 `3.45 s` | 自动空间中心、面积与主色提取 |
-| **Stage 2：Blender 建仿** | `gpt-6.3-astra (xhigh)` + Blender 4.2 OPTIX | Iter 1 (217 Mesh) → **Iter 5 xhigh (503 Mesh, SSIM `0.594`)** | 4 次真实 AST/API 异常自动捕获修复 + 3 阶段分治精修 |
-| **Stage 3：Real2Sim 桥接** | `BlenderToMuJoCoBridge` + OpenUSD | 37 组彩色 OBJ 网格 + 3 个可抓物体，桌面 `z = 0.4925 m` | 100 步静置审计：`max_pen = 0.029 mm`, `v = 0.0 m/s`, `0 drops` |
-| **Stage 4：客厅实景抓取** | `gpt-6.3-astra (xhigh)` + 7-DOF Franka | 翡翠绿花瓶 → 胡桃木托盘，纯摩擦抓取 **`xy_err = 0.6 cm`** | **真实 Attempt 1 AST 语法拦截 → Attempt 2 自主修复通过** |
+| **Stage 1：视觉先验** | Meta SAM ViT-B (RTX 4060) | 16 个室内区域，Mean IoU **`0.944`**，耗时 `3.45 s` | 空间中心/面积/主色提取 + 6 联画单应性透视矫正 |
+| **Stage 2：V2.3 建仿** | `gpt-6.3-astra (xhigh)` + Blender 4.2 OPTIX | V1 草稿 → **V2.3 终版（Color `0.866`, Grid `0.927`, Score `78.3`）** | `/v1/responses` 流式保活、`66,783` reasoning tokens、0 报错 |
+| **Stage 3：物理桥接** | `BlenderToMuJoCoBridge` + OpenUSD | 48 组 Z-up OBJ 网格 + 3 个可抓物体（`0.11 kg`），`z = 0.440 m` | 静置审计：`max_pen = 0.029 mm`, `v = 0.0 m/s`, `0 drops` |
+| **Stage 4：真物理 + 光追** | `gpt-6.3-astra (xhigh)` + MuJoCo + Cycles RTX | 首轮零样本通过（`33.9 s`），**`xy_err = 1.1 cm`** | 149 帧真实 MuJoCo 6D 位姿驱动 Cycles OPTIX 玻璃倒影光追 |
 
 ![Astra Blender Indoor Evolution](assets/astra_blender_evolution.png)
 
-> **3D 真实性证明（Iter 5 xhigh 多视角环绕漫游）& 4 套室内光照/材质 Digital Cousins（全量导出 OpenUSD `.usda`）**：
+> **3D 真实性证明（V2.3 多视角防穿墙环绕漫游）& 4 套室内光照/材质 Digital Cousins（全量导出 OpenUSD `.usda`）**：
 
 | 3D 环绕漫游实录（证明真实三维几何与玻璃折射光追） | 4 套约束保持的室内光照 Digital Cousins |
 | :---: | :---: |
@@ -202,9 +202,14 @@ real2sim-agent-harness/
 │   │   ├── base_adapter.py                # 跨仿真与真机统一抽象接口 BaseSimAdapter
 │   │   ├── safety_sandbox.py              # AST 静态审查 + SafeRobotProxy + 物理健康审计
 │   │   ├── scene_auditor.py               # Gym-Anything 风格 5 门控 MJCF 场景创建—审计闭环
-│   │   ├── llm_client.py                  # OpenAI 兼容双图多模态客户端 + 离线确定性 Mock 策略
+│   │   ├── llm_client.py                  # OpenAI Codex 风格 /v1/responses + Chat 流式双图客户端 & 离线 Mock
 │   │   ├── skill_library.py               # Skill 持久化存储与跨任务检索复用
 │   │   └── agent_loop.py                  # Creation-Audit-Execute-Distill 主闭环
+│   ├── blender_sim/
+│   │   ├── blender_runner.py              # 无头 Blender 4.2 OPTIX 执行器、bpy AST 安全审查、OpenUSD 与防穿墙 3D 环绕
+│   │   ├── astra_indoor_pipeline.py       # SAM 室内空间先验 + GPT-6.3-Astra (xhigh) 视觉对比闭环重建
+│   │   ├── blender_to_mujoco.py           # 零畸变 Z-up 多材质 OBJ 桥接 + 斜角/正面自适应 7-DOF Franka 客厅适配器
+│   │   └── cycles_robot_renderer.py       # MuJoCo 真实 6D 物理轨迹反驱 Blender 4.2 Cycles RTX OPTIX 光追重放引擎
 │   ├── adapters/
 │   │   ├── franka_panda.py                # 7-DOF Franka Panda DLS-IK + 真实摩擦接触 + 双相机适配层
 │   │   ├── mujoco_tabletop.py             # 轻量桌面 MuJoCo 仿真适配层
@@ -236,7 +241,8 @@ real2sim-agent-harness/
 pytest -v
 ```
 
-已覆盖 **11 项核心自动化测试并全部通过（`11 passed`）**，并已配置 [GitHub Actions CI](.github/workflows/ci.yml) 在每次 Push / PR 自动回归：
+已覆盖 **12 项核心自动化测试并全部通过（`12 passed`）**，并已配置 [GitHub Actions CI](.github/workflows/ci.yml) 在每次 Push / PR 自动回归：
+- **Cycles RTX 机械臂渲染器 Franka 11 连杆视觉网格解析、斜角 V2 房间自动基座装配与零体积壳体惯量（`mass="0"`）防膨胀回归测试**
 - **Blender → MuJoCo 多材质 3D 网格桥接适配器、动态工作空间安全边界与重力静置穿透回归测试**
 - **Blender 4.2 `bpy` 脚本 AST 安全沙箱审查（拦截越权系统调用）与 Real-vs-Render 视觉对齐评分回归测试**
 - **7-DOF Franka Emika Panda 真实摩擦抓取、安全拦截自修复与眼在手上腕部相机非黑屏回归验证**

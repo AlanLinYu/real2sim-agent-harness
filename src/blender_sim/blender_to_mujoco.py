@@ -288,15 +288,22 @@ def _build_living_room_franka_xml(
     tdx, tdy, _ = tbl["size"]
     z_top = float(tbl["z_top"])
 
-    # Mount Franka Panda right in front of the large coffee table, facing +Y toward the table & Nordic sofa!
-    # Rotating +90 deg around Z (quat="0.7071068 0 0 0.7071068") aligns Franka's +X forward reach along +Y.
-    robot_base = [tcx, tcy - tdy * 0.5 - 0.10, z_top - 0.03]
+    # Auto-orient 7-DOF Franka Panda cleanly next to the coffee table's open long edge:
+    # - Oblique right-wall room (V2: table longer along Y, sofa on +X): mount on -X open rug facing +X (quat="1 0 0 0")
+    # - Straight-on room (V1: table longer along X, sofa on +Y): mount on -Y facing +Y (quat="0.7071068 0 0 0.7071068")
+    oblique_right_wall = tdy > tdx
+    if oblique_right_wall:
+        robot_base = [tcx - tdx * 0.5 - 0.19, tcy, z_top - 0.03]
+        robot_quat = "1 0 0 0"
+    else:
+        robot_base = [tcx, tcy - tdy * 0.5 - 0.10, z_top - 0.03]
+        robot_quat = "0.7071068 0 0 0.7071068"
 
     worldbody = root.find("worldbody")
     link0 = worldbody.find("body[@name='link0']")
     if link0 is not None:
         link0.set("pos", f"{robot_base[0]:.4f} {robot_base[1]:.4f} {robot_base[2]:.4f}")
-        link0.set("quat", "0.7071068 0 0 0.7071068")
+        link0.set("quat", robot_quat)
 
     asset = root.find("asset")
     ET.SubElement(
@@ -327,7 +334,7 @@ def _build_living_room_franka_xml(
     for eg in manifest["env_groups"]:
         mesh_path = str((bridge_abs / eg["mesh_file"]).resolve()).replace("\\", "/")
         mname = f"room_{eg['id']}"
-        ET.SubElement(asset, "mesh", {"name": mname, "file": mesh_path})
+        ET.SubElement(asset, "mesh", {"name": mname, "file": mesh_path, "inertia": "shell"})
         rgba = list(eg["rgba"])
         eid = eg["id"].lower()
         # Gamma-lift dark linear Cycles colors so MuJoCo OpenGL matches Blender AgX brightness cleanly
@@ -451,10 +458,17 @@ def _build_living_room_franka_xml(
         },
     )
 
-    # Two showcase cameras:
-    # 1) front_cam: 3/4 oblique living-room showcase framing Franka + glass coffee table + sofa + tripod lamp + gallery art!
-    cam_pos = np.array([tcx + 1.12, tcy - 1.48, z_top + 0.92])
-    cam_tgt = np.array([tcx - 0.08, tcy + 0.32, z_top + 0.22])
+    # Two showcase cameras adapted cleanly to either oblique right-wall (V2) or straight-on (V1) layout:
+    if oblique_right_wall:
+        cam_pos = np.array([-0.92, -1.35, z_top + 0.88])
+        cam_tgt = np.array([tcx + 0.12, tcy + 0.15, z_top + 0.24])
+        w_pos = np.array([-1.05, -2.15, 1.24])
+        w_tgt = np.array([0.45, 1.55, 1.05])
+    else:
+        cam_pos = np.array([tcx + 1.12, tcy - 1.48, z_top + 0.92])
+        cam_tgt = np.array([tcx - 0.08, tcy + 0.32, z_top + 0.22])
+        w_pos = np.array([tcx + 0.05, -3.55, 1.62])
+        w_tgt = np.array([tcx, 0.30, 0.86])
     fwd = cam_tgt - cam_pos
     fwd /= np.linalg.norm(fwd)
     right = np.cross(fwd, np.array([0.0, 0.0, 1.0]))
@@ -473,8 +487,6 @@ def _build_living_room_franka_xml(
     )
 
     # 2) wide_room_cam: Wider architectural room establishing shot showing the full reconstructed Nordic living room
-    w_pos = np.array([tcx + 0.05, -3.55, 1.62])
-    w_tgt = np.array([tcx, 0.30, 0.86])
     wf = w_tgt - w_pos
     wf /= np.linalg.norm(wf)
     wr = np.cross(wf, np.array([0.0, 0.0, 1.0]))
@@ -497,7 +509,7 @@ def _build_living_room_franka_xml(
         name = mo["name"]
         mesh_path = str((bridge_abs / mo["mesh_file"]).resolve()).replace("\\", "/")
         mesh_id = f"m_{name}"
-        ET.SubElement(asset, "mesh", {"name": mesh_id, "file": mesh_path})
+        ET.SubElement(asset, "mesh", {"name": mesh_id, "file": mesh_path, "inertia": "shell"})
 
         px, py, pz = mo["position"]
         dx, dy, dz = mo["size"]
@@ -511,7 +523,7 @@ def _build_living_room_franka_xml(
             "body",
             {"name": name, "pos": f"{px:.5f} {py:.5f} {pz_flush:.5f}"},
         )
-        # Visual mesh straight from Blender
+        # Visual mesh straight from Blender (mass="0" so inertia comes strictly from collision primitive!)
         ET.SubElement(
             body_el,
             "geom",
@@ -519,6 +531,7 @@ def _build_living_room_franka_xml(
                 "name": f"{name}_vis",
                 "type": "mesh",
                 "mesh": mesh_id,
+                "mass": "0",
                 "rgba": f"{rgba[0]:.3f} {rgba[1]:.3f} {rgba[2]:.3f} {max(0.88, rgba[3]):.3f}",
                 "contype": "0",
                 "conaffinity": "0",

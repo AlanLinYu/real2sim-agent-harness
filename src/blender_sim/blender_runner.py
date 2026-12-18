@@ -359,7 +359,7 @@ except Exception as e:
 hidden_for_ov = []
 for o in meshes:
     nm = o.name.lower()
-    if "ceil" in nm or "roof" in nm:
+    if any(k in nm for k in ("ceil", "roof", "rear_wall", "back_cam_wall", "cutaway", "front_wall")):
         o.hide_render = True
         hidden_for_ov.append(o)
 
@@ -545,13 +545,30 @@ out_dir = "{out_posix}"
 n = {int(num_frames)}
 half_rad = math.radians({float(sweep_deg)} * 0.5)
 
+# Compute interior safety box from room shell so camera orbit NEVER clips outside walls or ceiling!
+room_xs, room_ys, room_zs = [], [], []
+for o in meshes:
+    nl = o.name.lower()
+    if any(k in nl for k in ("wall", "floor", "ceil")):
+        for b in o.bound_box:
+            p = o.matrix_world @ Vector(b)
+            room_xs.append(p.x); room_ys.append(p.y); room_zs.append(p.z)
+has_shell = len(room_xs) >= 8
+x_lo = (min(room_xs) + 0.55) if has_shell else -5.0
+x_hi = (max(room_xs) - 0.45) if has_shell else 5.0
+y_lo = (min(room_ys) + 0.35) if has_shell else -5.0
+y_hi = (max(room_ys) - 0.55) if has_shell else 5.0
+z_hi = (max(room_zs) - 0.65) if has_shell else 2.2
+
 for i in range(n):
     t = i / max(1, n - 1)
     # Smooth sine sweep: center -> right -> left -> center with gentle crane lift
     theta = base_ang + math.sin(2.0 * math.pi * t) * half_rad
-    r_mod = base_xy_r * (1.0 - 0.12 * math.sin(math.pi * t))
-    z_mod = base_z + 0.35 * math.sin(math.pi * t)
-    cam.location = Vector((target.x + r_mod * math.cos(theta), target.y + r_mod * math.sin(theta), z_mod))
+    r_mod = base_xy_r * (1.0 - 0.14 * math.sin(math.pi * t))
+    z_mod = min(z_hi, base_z + 0.30 * math.sin(math.pi * t))
+    cx = max(x_lo, min(x_hi, target.x + r_mod * math.cos(theta)))
+    cy = max(y_lo, min(y_hi, target.y + r_mod * math.sin(theta)))
+    cam.location = Vector((cx, cy, z_mod))
     cam.rotation_euler = (target - cam.location).to_track_quat('-Z', 'Y').to_euler()
     scene.render.filepath = os.path.join(out_dir, f"orbit_{{i:03d}}.png")
     bpy.ops.render.render(write_still=True)

@@ -33,6 +33,7 @@ from scripts.eval_benchmark import bootstrap_ci
 from src.blender_sim.blender_runner import audit_blender_code
 from src.blender_sim.astra_indoor_pipeline import compute_visual_alignment_metrics
 from src.blender_sim.blender_to_mujoco import BlenderRoomFrankaAdapter
+from src.blender_sim.cycles_robot_renderer import FRANKA_BODY_NAMES, parse_panda_visual_spec
 
 
 def test_static_ast_sandbox_blocks_dangerous_code():
@@ -272,4 +273,58 @@ def test_blender_to_mujoco_bridge_adapter_physics_and_bounds(tmp_path: Path):
     assert audit["out_of_table_objects"] == []
     wrist = adapter.get_wrist_rgb()
     assert wrist.shape == (240, 320, 3) and float(wrist.mean()) > 15.0
+    adapter.close()
+
+
+def test_cycles_robot_renderer_visual_spec_and_oblique_v2_mass(tmp_path: Path):
+    import json
+
+    # Verify official Franka Panda visual mesh parser maps all 11 rigid links cleanly
+    spec = parse_panda_visual_spec()
+    assert set(FRANKA_BODY_NAMES).issubset(spec.keys())
+    assert all(len(spec[b]) >= 1 for b in FRANKA_BODY_NAMES)
+
+    # Verify oblique V2 room layout (tdy > tdx) + flat 0-volume artwork plane shell inertia + realistic 0.11kg object mass
+    cube_obj = (
+        "v -0.02 -0.02 -0.04\nv 0.02 -0.02 -0.04\nv 0.02 0.02 -0.04\nv -0.02 0.02 -0.04\n"
+        "v -0.02 -0.02 0.04\nv 0.02 -0.02 0.04\nv 0.02 0.02 0.04\nv -0.02 0.02 0.04\n"
+        "f 1 2 3\nf 1 3 4\nf 5 7 6\nf 5 8 7\nf 1 5 6\nf 1 6 2\n"
+        "f 2 6 7\nf 2 7 3\nf 3 7 8\nf 3 8 4\nf 4 8 5\nf 4 5 1\n"
+    )
+    flat_plane_obj = "v 1.8 0.0 1.5\nv 1.8 0.4 1.5\nv 1.8 0.4 1.9\nv 1.8 0.0 1.9\nf 1 2 3\nf 1 3 4\n"
+    (tmp_path / "env_art_plane.obj").write_text(flat_plane_obj, encoding="utf-8")
+    (tmp_path / "manip_vase.obj").write_text(cube_obj, encoding="utf-8")
+
+    manifest = {
+        "source_blend": "v2_oblique_ci.blend",
+        "primary_table": {
+            "name": "coffee_table_large_top",
+            "center": [0.40, 0.55, 0.435],
+            "size": [0.64, 0.90, 0.010],
+            "z_top": 0.440,
+            "area": 0.576,
+        },
+        "all_tables": [
+            {
+                "name": "coffee_table_large_top",
+                "center": [0.40, 0.55, 0.435],
+                "size": [0.64, 0.90, 0.010],
+                "z_top": 0.440,
+                "area": 0.576,
+            }
+        ],
+        "env_groups": [
+            {"id": "art_plane", "mesh_file": "env_art_plane.obj", "rgba": [0.8, 0.8, 0.8, 1.0], "roughness": 0.3, "metallic": 0.0, "num_verts": 4, "num_tris": 2}
+        ],
+        "manipulable_objects": [
+            {"name": "manip_green_vase", "mesh_file": "manip_vase.obj", "position": [0.28, 0.47, 0.483], "size": [0.046, 0.046, 0.086], "rgba": [0.05, 0.35, 0.2, 1.0], "movable": True},
+        ],
+    }
+    (tmp_path / "bridge_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    adapter = BlenderRoomFrankaAdapter(tmp_path, record_video=False)
+    # Oblique right-wall room places Franka pedestal on -X open side of the table
+    assert adapter._robot_base[0] < 0.0
+    bid = adapter._mj.mj_name2id(adapter.model, adapter._mj.mjtObj.mjOBJ_BODY, "manip_green_vase")
+    assert 0.05 < float(adapter.model.body_mass[bid]) < 0.25, "Visual mesh must not inflate rigid-body mass!"
     adapter.close()

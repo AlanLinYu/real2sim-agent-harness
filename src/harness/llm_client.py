@@ -93,7 +93,7 @@ class MultimodalLLMClient:
                 )
             from openai import OpenAI
 
-            self._client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=240.0)
+            self._client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=360.0)
 
     def generate_policy(
         self,
@@ -163,6 +163,34 @@ class MultimodalLLMClient:
             "x in [-0.35, 0.35], y in [-0.30, 0.30], z in [0.025, 0.45]",
             workspace_desc,
         )
+        # Prefer OpenAI Codex-style `/v1/responses` streaming when reasoning_effort is configured
+        # (streams live reasoning lifecycle events as HTTP keepalives without starving thinking budget),
+        # with automatic graceful fallback to `/v1/chat/completions` for standard gateways.
+        if self.reasoning_effort and hasattr(self._client, "responses"):
+            resp_content: List[Dict[str, Any]] = [{"type": "input_text", "text": user_text}]
+            for item in content[1:]:
+                img_url = (item.get("image_url") or {}).get("url")
+                if img_url:
+                    resp_content.append({"type": "input_image", "image_url": img_url})
+            try:
+                with self._client.responses.stream(
+                    model=self.model,
+                    instructions=sys_prompt,
+                    reasoning={"effort": self.reasoning_effort, "summary": "auto"},
+                    max_output_tokens=16384,
+                    input=[{"role": "user", "content": resp_content}],
+                ) as st:
+                    for _ in st:
+                        pass
+                    final_resp = st.get_final_response()
+                raw = final_resp.output_text or ""
+                if raw.strip():
+                    reasoning, code = self._parse_response(raw)
+                    return reasoning, code, None
+            except Exception:
+                # Fall back seamlessly to Chat Completions streaming below
+                pass
+
         messages = [
             {"role": "system", "content": sys_prompt},
             {"role": "user", "content": content},
@@ -172,7 +200,7 @@ class MultimodalLLMClient:
             "model": self.model,
             "messages": messages,
             "stream": True,
-            "max_completion_tokens": 8192,
+            "max_completion_tokens": 12000,
         }
         if self.reasoning_effort:
             kwargs["reasoning_effort"] = self.reasoning_effort
