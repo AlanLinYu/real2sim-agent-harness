@@ -1,0 +1,30 @@
+{
+  "version": "1.0",
+  "count": 1,
+  "skills": [
+    {
+      "skill_id": "manip_living_room_vase_to_tray",
+      "name": "Manipulation Skill: living_room_vase_to_tray",
+      "category": "manipulation",
+      "description": "You are controlling a 7-DOF Franka Emika Panda arm mounted beside the reconstructed Nordic living-room glass coffee table. Pick up the emerald-green bud vase (manip_green_vase) cleanly with the parallel gripper and place it gently onto the center of the dark-walnut coaster tray (manip_coaster_tray), lifting safely high enough to clear manip_brass_candle.",
+      "tags": [
+        "living_room_vase_to_tray",
+        "manip_green_vase",
+        "manipulation",
+        "verified"
+      ],
+      "code_or_config": "xmin, xmax = -0.191, 1.151\nymin, ymax = -0.916, -0.124\nzmin, zmax = 0.504, 1.073\nmargin = 0.001\n\ndef safe_pose(x, y, z):\n    return [\n        min(max(x, xmin + margin), xmax - margin),\n        min(max(y, ymin + margin), ymax - margin),\n        min(max(z, zmin + margin), zmax - margin),\n    ]\n\nvase_name = \"manip_green_vase\"\ntray_name = \"manip_coaster_tray\"\nvase_pos = robot.get_object_position(vase_name)\nvase_size = robot.get_object_size(vase_name)\n\nrobot.open_gripper()\nabove_z = min(zmax, vase_pos[2] + 0.16)\nrobot.move_to_pose(safe_pose(vase_pos[0], vase_pos[1], above_z), speed=0.5)\ngrasp_z = max(zmin + 0.004, min(zmax, vase_pos[2]))\nrobot.move_to_pose(safe_pose(vase_pos[0], vase_pos[1], grasp_z), speed=0.38)\nrobot.close_gripper(force=40.0)\n\nlift_z = min(zmax, vase_pos[2] + 0.18)\nrobot.move_to_pose(safe_pose(vase_pos[0], vase_pos[1], lift_z), speed=0.5)\n\ntray_pos = robot.get_object_position(tray_name)\ntray_size = robot.get_object_size(tray_name)\nrobot.move_to_pose(safe_pose(tray_pos[0], tray_pos[1], lift_z), speed=0.5)\nplace_z = max(\n    zmin + 0.012,\n    tray_pos[2] + tray_size[2] * 0.5 + vase_size[2] * 0.5 + 0.006,\n)\nrobot.move_to_pose(safe_pose(tray_pos[0], tray_pos[1], place_z), speed=0.30)\nrobot.open_gripper()\nretreat_z = min(zmax, place_z + 0.16)\nrobot.move_to_pose(safe_pose(tray_pos[0], tray_pos[1], retreat_z), speed=0.5)",
+      "verified_metrics": {
+        "adapter": "blender_room_franka_mujoco",
+        "attempts_needed": 2,
+        "physics_audit": {
+          "num_contacts": 8,
+          "max_penetration_m": 2.9e-05,
+          "max_object_speed_mps": 0.0,
+          "out_of_table_objects": []
+        }
+      },
+      "created_at": "2026-12-18T16:40:42.860248+00:00"
+    }
+  ]
+}

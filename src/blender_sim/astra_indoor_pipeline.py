@@ -171,12 +171,13 @@ class AstraBlenderIndoorPipeline:
         self.model = model or os.getenv("LLM_MODEL", "gpt-6.3-astra")
         self.base_url = _normalize_base_url(base_url or os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"))
         self.api_key = api_key or os.getenv("LLM_API_KEY", "")
+        self.reasoning_effort = os.getenv("LLM_REASONING_EFFORT", "").strip()
         if not self.api_key or self.api_key in ("your_api_key_here", "请在这里替换成你的真实密钥"):
             raise ValueError("LLM_API_KEY is missing in .env; live Astra API is required for Blender reconstruction.")
 
         from openai import OpenAI
 
-        self._client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=180.0)
+        self._client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=600.0, max_retries=0)
 
     def extract_sam_indoor_prior(self, real_photo_path: Path, out_dir: Path) -> Dict[str, Any]:
         """Run genuine Meta SAM ViT-B AutomaticMaskGenerator on RTX 4060 CUDA over the real indoor photo."""
@@ -300,34 +301,69 @@ class AstraBlenderIndoorPipeline:
         content: List[Dict[str, Any]] = [{"type": "text", "text": user_text}]
         for p in image_paths:
             if p and p.exists():
-                b64, mime = _encode_image_b64(p, max_side=960)
+                b64, mime = _encode_image_b64(p, max_side=720)
                 content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
 
         messages = [
             {"role": "system", "content": BLENDER_SYSTEM_PROMPT},
             {"role": "user", "content": content},
         ]
-        kwargs: Dict[str, Any] = {"model": self.model, "messages": messages}
+        kwargs: Dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "max_completion_tokens": 14000,
+        }
         temp_str = os.getenv("LLM_TEMPERATURE", "0.25").strip()
-        if temp_str:
+        if self.reasoning_effort:
+            kwargs["reasoning_effort"] = self.reasoning_effort
+        elif temp_str:
             kwargs["temperature"] = float(temp_str)
 
         t0 = time.perf_counter()
+
+        def _consume_stream(call_kwargs: Dict[str, Any]) -> str:
+            stream = self._client.chat.completions.create(**call_kwargs)
+            chunks: List[str] = []
+            n_ev = 0
+            first_content = False
+            for ev in stream:
+                n_ev += 1
+                if n_ev == 1:
+                    print(f"    [stream] connected ({time.perf_counter()-t0:.1f}s), thinking...", flush=True)
+                if not ev.choices:
+                    continue
+                delta = ev.choices[0].delta
+                piece = getattr(delta, "content", None)
+                if isinstance(piece, str) and piece:
+                    if not first_content:
+                        first_content = True
+                        print(f"    [stream] first code token at {time.perf_counter()-t0:.1f}s", flush=True)
+                    chunks.append(piece)
+                    if len(chunks) % 180 == 0:
+                        print(f"    [stream] {sum(len(c) for c in chunks)} chars ({time.perf_counter()-t0:.1f}s)", flush=True)
+                elif isinstance(piece, list):
+                    for part in piece:
+                        if isinstance(part, dict) and part.get("text"):
+                            chunks.append(str(part["text"]))
+            return "".join(chunks)
+
         try:
-            resp = self._client.chat.completions.create(**kwargs)
+            raw = _consume_stream(kwargs)
         except Exception as exc:
-            if "temperature" in kwargs and ("temperature" in str(exc).lower() or "400" in str(exc)):
-                kwargs.pop("temperature", None)
+            err_l = str(exc).lower()
+            if "reasoning_effort" in kwargs and ("reasoning" in err_l or "400" in err_l):
+                kwargs.pop("reasoning_effort", None)
+                if temp_str:
+                    kwargs["temperature"] = float(temp_str)
+                raw = _consume_stream(kwargs)
+            elif "stream" in err_l:
+                kwargs.pop("stream", None)
                 resp = self._client.chat.completions.create(**kwargs)
+                raw = resp.choices[0].message.content or ""
             else:
                 raise
         dt = time.perf_counter() - t0
-
-        msg_content = resp.choices[0].message.content
-        if isinstance(msg_content, list):
-            raw = "\n".join(str(x.get("text", "")) if isinstance(x, dict) else str(x) for x in msg_content)
-        else:
-            raw = msg_content or ""
 
         critique, code = self._parse_json_code(raw)
         return critique, code, round(dt, 2)

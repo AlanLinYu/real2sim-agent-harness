@@ -32,6 +32,7 @@ from src.real2sim import (
 from scripts.eval_benchmark import bootstrap_ci
 from src.blender_sim.blender_runner import audit_blender_code
 from src.blender_sim.astra_indoor_pipeline import compute_visual_alignment_metrics
+from src.blender_sim.blender_to_mujoco import BlenderRoomFrankaAdapter
 
 
 def test_static_ast_sandbox_blocks_dangerous_code():
@@ -219,3 +220,56 @@ def test_blender_ast_audit_and_visual_metrics(tmp_path: Path):
     m_diff = compute_visual_alignment_metrics(p1, p2)
     assert m_same["overall_score"] > 99.0
     assert m_same["overall_score"] > m_diff["overall_score"] + 40.0
+
+
+def test_blender_to_mujoco_bridge_adapter_physics_and_bounds(tmp_path: Path):
+    import json
+
+    # Create minimal valid unit-cube OBJ files to verify Blender->MuJoCo bridge CI-wide without needing Blender installed
+    cube_obj = (
+        "v -0.02 -0.02 -0.03\nv 0.02 -0.02 -0.03\nv 0.02 0.02 -0.03\nv -0.02 0.02 -0.03\n"
+        "v -0.02 -0.02 0.03\nv 0.02 -0.02 0.03\nv 0.02 0.02 0.03\nv -0.02 0.02 0.03\n"
+        "f 1 2 3\nf 1 3 4\nf 5 7 6\nf 5 8 7\nf 1 5 6\nf 1 6 2\n"
+        "f 2 6 7\nf 2 7 3\nf 3 7 8\nf 3 8 4\nf 4 8 5\nf 4 5 1\n"
+    )
+    (tmp_path / "env_floor.obj").write_text(cube_obj, encoding="utf-8")
+    (tmp_path / "manip_vase.obj").write_text(cube_obj, encoding="utf-8")
+    (tmp_path / "manip_tray.obj").write_text(cube_obj, encoding="utf-8")
+
+    manifest = {
+        "source_blend": "synthetic_ci_test.blend",
+        "primary_table": {
+            "name": "coffee_table_large_top",
+            "center": [0.48, -0.52, 0.48],
+            "size": [1.22, 0.72, 0.025],
+            "z_top": 0.4925,
+            "area": 0.8784,
+        },
+        "all_tables": [
+            {
+                "name": "coffee_table_large_top",
+                "center": [0.48, -0.52, 0.48],
+                "size": [1.22, 0.72, 0.025],
+                "z_top": 0.4925,
+                "area": 0.8784,
+            }
+        ],
+        "env_groups": [
+            {"id": "floor", "mesh_file": "env_floor.obj", "rgba": [0.7, 0.6, 0.5, 1.0], "roughness": 0.4, "metallic": 0.0, "num_verts": 8, "num_tris": 12}
+        ],
+        "manipulable_objects": [
+            {"name": "manip_green_vase", "mesh_file": "manip_vase.obj", "position": [0.66, -0.42, 0.53], "size": [0.044, 0.044, 0.08], "rgba": [0.05, 0.35, 0.2, 1.0], "movable": True},
+            {"name": "manip_coaster_tray", "mesh_file": "manip_tray.obj", "position": [0.28, -0.56, 0.496], "size": [0.14, 0.14, 0.008], "rgba": [0.25, 0.14, 0.08, 1.0], "movable": False},
+        ],
+    }
+    (tmp_path / "bridge_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    adapter = BlenderRoomFrankaAdapter(tmp_path, record_video=False)
+    bounds = adapter.get_recommended_workspace_bounds()
+    assert bounds.z_min > 0.4925
+    audit = adapter.get_physics_audit_metrics()
+    assert audit["max_penetration_m"] < 0.005
+    assert audit["out_of_table_objects"] == []
+    wrist = adapter.get_wrist_rgb()
+    assert wrist.shape == (240, 320, 3) and float(wrist.mean()) > 15.0
+    adapter.close()

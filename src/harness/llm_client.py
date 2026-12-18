@@ -36,8 +36,8 @@ Strict Safety & Real-Physics Rules:
 1. Keep all target positions strictly inside workspace bounds: x in [-0.35, 0.35], y in [-0.30, 0.30], z in [0.025, 0.45].
 2. Only import `math`, `numpy`, or `time` if needed. Never access OS/files/eval/exec.
 3. The end-effector frame is centered between the parallel fingertips (`grasp_site`).
-   - Always open_gripper() first, move above the target (+0.16m Z), descend slowly (speed=0.35~0.40) to the object center Z (clamped >= workspace z_min + 0.004), call close_gripper(force=40.0), and lift vertically to Z >= 0.20m.
-   - When placing onto a flat pad: descend slowly to `max(z_min + 0.015, goal_pos[2] + obj_size[2] * 0.60)` before open_gripper().
+   - Always open_gripper() first, move above the target (`obj_pos[2] + 0.16` m, clamped <= workspace z_max), descend slowly (speed=0.35~0.40) to the object center Z (clamped >= workspace z_min + 0.004), call close_gripper(force=40.0), and lift vertically by +0.18m (`obj_pos[2] + 0.18`, clamped <= z_max).
+   - When placing onto a flat pad/tray/coaster: descend slowly (speed=0.30) to `max(z_min + 0.012, goal_pos[2] + goal_size[2] * 0.5 + obj_size[2] * 0.5 + 0.006)` before open_gripper(), then retreat vertically upward by +0.16m.
    - When stacking object A onto object B: descend very gently (speed=0.25) to `B_pos[2] + B_size[2] * 0.5 + A_size[2] * 0.5 + 0.004` before open_gripper(), then retreat vertically upward.
 4. Always query live positions via `robot.get_object_position(...)` and `robot.get_object_size(...)` instead of hardcoding coordinates.
 5. Output a single JSON object with keys `"reasoning"` (short plan) and `"python_code"` (executable Python script).
@@ -82,6 +82,7 @@ class MultimodalLLMClient:
         raw_base_url = base_url or os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
         self.base_url = _normalize_base_url(raw_base_url)
         self.api_key = api_key or os.getenv("LLM_API_KEY", "")
+        self.reasoning_effort = os.getenv("LLM_REASONING_EFFORT", "").strip()
         self.simulate_audit_recovery = simulate_audit_recovery
         self._client = None
 
@@ -92,7 +93,7 @@ class MultimodalLLMClient:
                 )
             from openai import OpenAI
 
-            self._client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=90.0)
+            self._client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=240.0)
 
     def generate_policy(
         self,
@@ -167,28 +168,47 @@ class MultimodalLLMClient:
             {"role": "user", "content": content},
         ]
         temp_str = os.getenv("LLM_TEMPERATURE", "0.2").strip()
-        kwargs: Dict[str, Any] = {"model": self.model, "messages": messages}
-        if temp_str:
+        kwargs: Dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "max_completion_tokens": 8192,
+        }
+        if self.reasoning_effort:
+            kwargs["reasoning_effort"] = self.reasoning_effort
+        elif temp_str:
             kwargs["temperature"] = float(temp_str)
 
+        def _consume(call_kwargs: Dict[str, Any]) -> str:
+            st = self._client.chat.completions.create(**call_kwargs)
+            out: List[str] = []
+            for ev in st:
+                if not ev.choices:
+                    continue
+                p = getattr(ev.choices[0].delta, "content", None)
+                if isinstance(p, str):
+                    out.append(p)
+                elif isinstance(p, list):
+                    for part in p:
+                        if isinstance(part, dict) and part.get("text"):
+                            out.append(str(part["text"]))
+            return "".join(out)
+
         try:
-            resp = self._client.chat.completions.create(**kwargs)
+            raw = _consume(kwargs)
         except Exception as exc:
-            # Some next-gen reasoning/multimodal models reject explicit temperature; retry cleanly without it
-            if "temperature" in kwargs and ("temperature" in str(exc).lower() or "400" in str(exc)):
-                kwargs.pop("temperature", None)
+            err_l = str(exc).lower()
+            if "reasoning_effort" in kwargs and ("reasoning" in err_l or "400" in err_l):
+                kwargs.pop("reasoning_effort", None)
+                if temp_str:
+                    kwargs["temperature"] = float(temp_str)
+                raw = _consume(kwargs)
+            elif "stream" in err_l:
+                kwargs.pop("stream", None)
                 resp = self._client.chat.completions.create(**kwargs)
+                raw = resp.choices[0].message.content or ""
             else:
                 raise
-
-        msg_content = resp.choices[0].message.content
-        if isinstance(msg_content, list):
-            raw = "\n".join(
-                str(part.get("text", "")) if isinstance(part, dict) else str(part)
-                for part in msg_content
-            )
-        else:
-            raw = msg_content or ""
         reasoning, code = self._parse_response(raw)
         return reasoning, code, None
 
