@@ -11,6 +11,8 @@ build/
 
 # Environment & secrets
 .env
+.env.bak
+.studio_providers.json
 
 # Runtime outputs & downloaded raw datasets (keep curated assets/ for README)
 outputs/

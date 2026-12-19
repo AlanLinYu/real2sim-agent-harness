@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dim">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Real2Sim Studio · Agent Harness 工作台</title>
+  <script>
+    // 首屏无闪烁明暗主题初始化（支持浅白 / 暖纸 / 柔和暗色 / 墨黑暗色 / 跟随系统）
+    (function () {
+      try {
+        var mode = localStorage.getItem("r2s_theme_mode") || "dim";
+        var resolved = mode;
+        if (mode === "auto") {
+          resolved = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dim";
+        }
+        document.documentElement.setAttribute("data-theme", resolved);
+        document.documentElement.setAttribute("data-theme-mode", mode);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/studio.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- ==================== 顶部统一标题栏 (Antigravity 风格) ==================== -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btn-toggle-sidebar" class="icon-btn" title="折叠 / 展开左侧栏" aria-label="切换左侧栏">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+            <line x1="9" y1="4" x2="9" y2="20"></line>
+          </svg>
+        </button>
+        <div class="brand-mark" title="Real2Sim Agent Harness Studio">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3L4 7.5v9L12 21l8-4.5v-9L12 3z"></path>
+            <path d="M12 12l8-4.5"></path>
+            <path d="M12 12v9"></path>
+            <path d="M12 12L4 7.5"></path>
+          </svg>
+        </div>
+        <button id="btn-refresh-all" class="icon-btn" title="刷新运行记录与指标" aria-label="刷新">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <div class="topbar-center">
+        <span id="repo-breadcrumb-root" class="crumb-muted">real2sim-agent-harness</span>
+        <span class="crumb-sep">/</span>
+        <span id="topbar-run-title" class="crumb-active">加载中...</span>
+        <span id="topbar-run-badge" class="status-pill status-neutral">—</span>
+      </div>
+
+      <div class="topbar-right">
+        <!-- 右侧工作台标签页 -->
+        <nav class="workbench-tabs" role="tablist" aria-label="工作台视图">
+          <button class="wb-tab active" data-tab="visual" role="tab" aria-selected="true">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="12" y1="4" x2="12" y2="20"></line></svg>
+            <span>视觉对比</span>
+          </button>
+          <button class="wb-tab" data-tab="code" role="tab" aria-selected="false">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+            <span>冻结代码</span>
+          </button>
+          <button class="wb-tab" data-tab="scorecard" role="tab" aria-selected="false">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+            <span>记分卡与缓存</span>
+          </button>
+          <button class="wb-tab" data-tab="physics" role="tab" aria-selected="false">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+            <span>物理与测试</span>
+          </button>
+        </nav>
+
+        <div class="topbar-divider"></div>
+
+        <!-- 快捷明暗主题切换器 -->
+        <div class="theme-switcher-wrap">
+          <button id="btn-theme-trigger" class="pill-btn" title="自由切换界面明暗主题" aria-haspopup="true" aria-expanded="false">
+            <span id="theme-trigger-icon" class="btn-icon-slot"></span>
+            <span id="theme-trigger-label">柔和深灰</span>
+          </button>
+          <div id="theme-popover" class="popover-menu hidden" role="menu" aria-label="界面明暗设置">
+            <div class="popover-title">界面明暗风格</div>
+            <div class="theme-grid">
+              <button class="theme-option" data-theme-choice="light" role="menuitemradio">
+                <span class="swatch swatch-light"></span>
+                <span class="theme-opt-text">
+                  <strong>极简浅白</strong>
+                  <small>明亮通透 · 日间首选</small>
+                </span>
+              </button>
+              <button class="theme-option" data-theme-choice="paper" role="menuitemradio">
+                <span class="swatch swatch-paper"></span>
+                <span class="theme-opt-text">
+                  <strong>暖纸护眼</strong>
+                  <small>低眩光米白 · 长时间阅读</small>
+                </span>
+              </button>
+              <button class="theme-option" data-theme-choice="dim" role="menuitemradio">
+                <span class="swatch swatch-dim"></span>
+                <span class="theme-opt-text">
+                  <strong>柔和深灰</strong>
+                  <small>舒适中暗 · 不刺眼不发闷</small>
+                </span>
+              </button>
+              <button class="theme-option" data-theme-choice="dark" role="menuitemradio">
+                <span class="swatch swatch-dark"></span>
+                <span class="theme-opt-text">
+                  <strong>静谧墨黑</strong>
+                  <small>Antigravity 极简暗色</small>
+                </span>
+              </button>
+            </div>
+            <div class="popover-sep"></div>
+            <button class="theme-auto-row" data-theme-choice="auto" role="menuitemradio">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+              <span>跟随操作系统明暗</span>
+              <span id="theme-auto-check" class="auto-check"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 展开/折叠最右侧场景图谱抽屉 -->
+        <button id="btn-toggle-explorer" class="icon-btn active" title="折叠 / 展开场景图谱抽屉" aria-label="切换场景图谱">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+            <line x1="15" y1="4" x2="15" y2="20"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== 主体四栏布局 ==================== -->
+    <div class="workspace-body">
+      <!-- ---------- 左侧导航与运行记录 ---------- -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-actions">
+          <button id="nav-new-run" class="nav-item nav-primary">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            <span>新建建图运行</span>
+          </button>
+          <button id="nav-tests" class="nav-item">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 3h6"></path><path d="M10 3v6l-5 8.5A2 2 0 0 0 6.7 20.5h10.6a2 2 0 0 0 1.7-3L14 9V3"></path></svg>
+            <span class="nav-text-nowrap">测试金字塔</span>
+            <span id="sidebar-test-badge" class="nav-badge hidden">—</span>
+          </button>
+          <button id="nav-providers" class="nav-item">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"></path></svg>
+            <span class="nav-text-nowrap">模型与供应商</span>
+            <span id="sidebar-provider-count" class="nav-count">1</span>
+          </button>
+          <button id="nav-scenes" class="nav-item">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
+            <span class="nav-text-nowrap">RGB-D 场景库</span>
+            <span id="sidebar-scene-count" class="nav-count">0</span>
+          </button>
+        </div>
+
+        <div class="sidebar-section-head">
+          <span>运行历史</span>
+          <span id="sidebar-run-count" class="section-count">0</span>
+        </div>
+
+        <div id="run-list" class="run-list" role="listbox" aria-label="运行历史列表">
+          <div class="empty-hint">正在扫描 outputs/ 运行目录...</div>
+        </div>
+
+        <div class="sidebar-footer">
+          <button id="btn-sidebar-appearance" class="nav-item footer-btn">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+            <span>外观与明暗设置</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- ---------- 中间：Agent 执行轨迹主舞台 + 悬浮 Composer ---------- -->
+      <main id="center-stage" class="center-stage">
+        <!-- 顶部变更/指标概览胶囊（呼应 Antigravity "1 file changed +40 -7 [Review]"） -->
+        <div id="summary-pill-bar" class="summary-pill-bar">
+          <div class="summary-pill-left">
+            <span id="summary-pill-primary" class="summary-main-text">选择左侧运行查看完整 Harness 执行链</span>
+            <span id="summary-pill-metrics" class="summary-sub-metrics"></span>
+          </div>
+          <div class="summary-pill-right">
+            <button id="btn-quick-review" class="subtle-action-btn">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+              <span>视觉验收</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 中部可滚动执行流 -->
+        <div id="agent-stream" class="agent-stream">
+          <!-- 动态填充：活跃实时日志 / 任务输入气泡 / Turn-by-Turn 折叠时间线 / Auditor 审核卡 -->
+        </div>
+
+        <!-- 底部 Antigravity 风格悬浮圆角启动胶囊 (Composer) -->
+        <div class="composer-dock">
+          <div id="composer-card" class="composer-card">
+            <div class="composer-input-row">
+              <input
+                id="input-run-name"
+                type="text"
+                class="composer-input"
+                placeholder="输入新运行名（留空自动命名）..."
+                autocomplete="off"
+              />
+            </div>
+            <div class="composer-controls">
+              <div class="composer-controls-left">
+                <!-- Antigravity × OpenCode 风格模型快捷切换器 -->
+                <div class="model-picker-wrap">
+                  <button type="button" id="btn-model-picker" class="chip-select model-picker-btn" title="点击切换模型或供应商" aria-haspopup="true" aria-expanded="false">
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3z"></path></svg>
+                    <span id="composer-model-label" class="model-picker-text">gpt-6.3-astra</span>
+                    <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                  </button>
+                  <div id="model-popover" class="model-popover hidden" role="dialog" aria-label="快捷切换模型与供应商">
+                    <div class="model-pop-search-wrap">
+                      <input id="input-model-search" type="text" class="model-pop-search" placeholder="搜索供应商或模型..." autocomplete="off" />
+                    </div>
+                    <div id="model-pop-list" class="model-pop-list"></div>
+                    <div class="model-pop-footer">
+                      <button type="button" id="btn-open-providers-from-pop" class="model-pop-manage-btn">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                        <span>管理 / 新增模型供应商</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 动态按模型能力映射的思考强度选择器 -->
+                <label id="effort-wrap" class="chip-select effort-chip" title="按所选模型能力自动映射思考强度参数">
+                  <span class="chip-label">思考</span>
+                  <select id="select-effort"></select>
+                </label>
+
+                <label class="chip-select" title="选择实拍 RGB-D 场景">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+                  <select id="select-scene"></select>
+                </label>
+
+                <div class="mode-segment" role="group" aria-label="运行模式">
+                  <button type="button" class="mode-btn active" data-mode="mock" title="零 API 费用，本地执行完整 Blender-MCP 门禁彩排">Mock $0</button>
+                  <button type="button" class="mode-btn" data-mode="live" title="使用当前活跃供应商与模型实时建图">Live 实跑</button>
+                </div>
+
+                <label id="polyhaven-wrap" class="chip-check hidden" title="允许自动搜索下载 CC0 Poly Haven PBR 贴图与模型">
+                  <input id="chk-polyhaven" type="checkbox" checked />
+                  <span>PolyHaven</span>
+                </label>
+              </div>
+
+              <div class="composer-controls-right">
+                <span id="composer-status-hint" class="composer-hint">零成本本地彩排</span>
+                <button id="btn-launch-run" class="fab-send-btn" title="启动建图任务" aria-label="启动建图任务">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                    <polyline points="12 5 19 12 12 19"></polyline>
+                  </svg>
+                </button>
+                <button id="btn-stop-run" class="fab-stop-btn hidden" title="停止当前运行任务" aria-label="停止运行">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+                    <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- 可拖拽中右分隔条 -->
+      <div id="splitter-main" class="splitter" title="拖动调整工作台宽度"></div>
+
+      <!-- ---------- 右侧多标签专业验收工作台 ---------- -->
+      <section id="right-workbench" class="right-workbench">
+        <!-- Tab 1: 视觉与深度对比 -->
+        <div id="panel-visual" class="wb-panel active" role="tabpanel">
+          <div class="panel-toolbar">
+            <div class="seg-control" id="visual-mode-seg">
+              <button class="seg-btn active" data-vmode="curtain">卷帘</button>
+              <button class="seg-btn" data-vmode="diag2x2">2×2 残差</button>
+              <button class="seg-btn" data-vmode="overview">3D 俯视</button>
+              <button class="seg-btn" data-vmode="prior">SAM 先验</button>
+            </div>
+            <div class="panel-toolbar-right">
+              <div id="curtain-quick-btns" class="curtain-quick-btns">
+                <button class="micro-btn" data-wipe="0">仿真</button>
+                <button class="micro-btn" data-wipe="50">50%</button>
+                <button class="micro-btn" data-wipe="100">实拍</button>
+              </div>
+              <button id="btn-open-lightbox" class="micro-btn" title="全屏高清查看大图">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+                <span>放大</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="visual-stage" class="visual-stage">
+            <!-- 动态渲染卷帘滑块或单图/双图诊断视图 -->
+          </div>
+
+          <div id="render-filmstrip-wrap" class="filmstrip-wrap hidden">
+            <div class="filmstrip-head">
+              <span>阶段渲染演进时间轴</span>
+              <span id="filmstrip-active-tag" class="mono-tag">—</span>
+            </div>
+            <div id="render-filmstrip" class="filmstrip-row"></div>
+          </div>
+        </div>
+
+        <!-- Tab 2: 冻结代码 (Antigravity IDE 风格) -->
+        <div id="panel-code" class="wb-panel" role="tabpanel">
+          <div class="panel-toolbar code-toolbar">
+            <div class="code-breadcrumb">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+              <span id="code-file-path" class="mono-text">尚未生成冻结脚本</span>
+            </div>
+            <div class="panel-toolbar-right">
+              <span id="code-line-count" class="meta-chip">0 行</span>
+              <button id="btn-copy-code" class="micro-btn">复制代码</button>
+            </div>
+          </div>
+          <div id="checkpoint-bar" class="checkpoint-bar hidden"></div>
+          <div id="code-viewer" class="code-viewer">
+            <div class="empty-state">当前运行尚无冻结的 `frozen_scene_steps.py` 脚本。</div>
+          </div>
+        </div>
+
+        <!-- Tab 3: 客观记分卡与 Prompt Cache 遥测 -->
+        <div id="panel-scorecard" class="wb-panel" role="tabpanel">
+          <div id="scorecard-content" class="panel-scroll-body">
+            <!-- 动态填充 KPI / SVG 缓存折线柱图 / 硬门禁状态 / 分组深度与色度表 -->
+          </div>
+        </div>
+
+        <!-- Tab 4: 物理演示视频与 4 层测试金字塔 -->
+        <div id="panel-physics" class="wb-panel" role="tabpanel">
+          <div class="panel-scroll-body">
+            <!-- 测试金字塔一键控制台 -->
+            <div class="section-card">
+              <div class="section-card-head">
+                <div>
+                  <h3 class="card-title">L0–L2 自动化测试金字塔（零 API 费用）</h3>
+                  <p class="card-subtitle">验证 Harness 门禁、无硬编码、Blender-MCP 协议契约、去吊顶俯视与 MuJoCo 2.0s 静态重力沉降</p>
+                </div>
+                <span id="test-status-pill" class="status-pill status-neutral">就绪</span>
+              </div>
+              <div class="test-btn-row">
+                <button class="action-chip-btn" data-suite="l0">
+                  <span>运行 L0 逻辑单测</span>
+                  <small>纯逻辑 · &lt;2s</small>
+                </button>
+                <button class="action-chip-btn" data-suite="pyramid">
+                  <span>运行 V2 测试金字塔</span>
+                  <small>L0+L1+L2 · 真实引擎</small>
+                </button>
+                <button class="action-chip-btn" data-suite="all">
+                  <span>运行全量 Pytest</span>
+                  <small>全仓库回归</small>
+                </button>
+              </div>
+              <div id="test-cases-grid" class="test-cases-grid hidden"></div>
+              <pre id="test-log-box" class="terminal-box hidden"></pre>
+            </div>
+
+            <!-- 1080p 物理交互与全链路演示视频 -->
+            <div class="section-card">
+              <div class="section-card-head">
+                <div>
+                  <h3 class="card-title">1080p 端到端与物理交互演示</h3>
+                  <p class="card-subtitle">支持 HTTP 206 分段拖动，直接回放 Cycles 渲染与 MuJoCo 7-DOF 机械臂抓取</p>
+                </div>
+                <select id="select-video" class="compact-select"></select>
+              </div>
+              <div id="video-player-wrap" class="video-wrap">
+                <div class="empty-hint">未检测到可播放的 MP4 演示视频</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- 最右侧可折叠场景图谱抽屉 (呼应 Workspace 树) ---------- -->
+      <aside id="scene-explorer" class="scene-explorer">
+        <div class="explorer-head">
+          <span class="explorer-title">场景图谱</span>
+          <span id="explorer-count" class="section-count">0</span>
+        </div>
+        <div id="explorer-body" class="explorer-body">
+          <div class="empty-hint">暂无语义 3D 先验实例</div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- ==================== 高清全屏灯箱 Modal ==================== -->
+  <div id="lightbox" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="高清图片预览">
+    <div class="lightbox-inner">
+      <div class="lightbox-head">
+        <span id="lightbox-caption" class="lightbox-title"></span>
+        <button id="btn-close-lightbox" class="icon-btn" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="lightbox-stage">
+        <img id="lightbox-img" alt="高清预览" />
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== RGB-D 场景库 Modal ==================== -->
+  <div id="scenes-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="RGB-D 传感器场景库">
+    <div class="dialog-card">
+      <div class="dialog-head">
+        <div>
+          <h3 class="card-title">实拍 RGB-D 传感器场景库</h3>
+          <p class="card-subtitle">所有场景严格遵循零真值 3D 框（gt_3d_boxes_used = false）与真实 LiDAR 深度约束</p>
+        </div>
+        <button id="btn-close-scenes" class="icon-btn" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div id="scenes-modal-body" class="scenes-grid"></div>
+    </div>
+  </div>
+
+  <!-- ==================== 模型供应商与思考强度配置中心 (CC-Switch × OpenCode 风格) ==================== -->
+  <div id="providers-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="模型与供应商管理中心">
+    <div class="dialog-card provider-dialog">
+      <div class="dialog-head">
+        <div>
+          <h3 class="card-title">模型供应商与思考强度配置中心</h3>
+          <p class="card-subtitle">参考 CC-Switch / OpenCode 架构：多供应商一键切换、延迟测速、拉取 /models、自动按模型能力映射思考强度，密钥仅存本地绝不入库</p>
+        </div>
+        <button id="btn-close-providers" class="icon-btn" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="provider-modal-body">
+        <!-- 左侧：已配置供应商列表 -->
+        <aside class="provider-list-pane">
+          <div class="provider-list-head">
+            <span>已配置供应商</span>
+            <button type="button" id="btn-add-provider" class="micro-btn accent-micro">+ 新增</button>
+          </div>
+          <div id="provider-cards-list" class="provider-cards-list"></div>
+        </aside>
+
+        <!-- 右侧：预设模板 + 表单编辑 + 测速与模型导入 -->
+        <section class="provider-editor-pane">
+          <div class="preset-strip-wrap">
+            <div class="field-label">快速预设模板（点击一键填入端点与推荐模型）</div>
+            <div id="provider-preset-strip" class="preset-strip"></div>
+          </div>
+
+          <div class="form-grid-2">
+            <label class="form-field">
+              <span class="field-label">供应商名称</span>
+              <input id="prov-name" type="text" class="text-input" placeholder="如：主力中转站 / OpenRouter / 本地 Ollama" />
+            </label>
+            <label class="form-field">
+              <span class="field-label">API 协议类型</span>
+              <select id="prov-wire" class="text-input">
+                <option value="responses">OpenAI Responses API（推荐 · 支持缓存）</option>
+                <option value="chat_completions">OpenAI Chat Completions 兼容</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="form-grid-2">
+            <label class="form-field">
+              <span class="field-label">Base URL <span id="prov-url-preview" class="field-hint mono-text"></span></span>
+              <input id="prov-url" type="text" class="text-input mono-text" placeholder="https://api.openai.com/v1" />
+            </label>
+            <label class="form-field">
+              <span class="field-label">API Key <span id="prov-key-hint" class="field-hint"></span></span>
+              <div class="input-with-addon">
+                <input id="prov-key" type="password" class="text-input mono-text" placeholder="sk-..." autocomplete="new-password" />
+                <button type="button" id="btn-toggle-key-vis" class="micro-btn" title="显示 / 隐藏密钥">显隐</button>
+              </div>
+            </label>
+          </div>
+
+          <!-- OpenCode 风格模型标签管理器 -->
+          <div class="form-field">
+            <div class="field-label-row">
+              <span class="field-label">可用模型列表（自动识别各模型思考强度能力）</span>
+              <button type="button" id="btn-test-provider" class="micro-btn">⚡ 测速并拉取 /models</button>
+            </div>
+            <div id="prov-models-tags" class="model-tags-box"></div>
+            <div class="input-with-addon" style="margin-top:6px">
+              <input id="prov-new-model-input" type="text" class="text-input mono-text" placeholder="输入自定义模型 ID（如 gpt-6.3-astra、claude-sonnet-4-5、o3）按回车添加..." />
+              <button type="button" id="btn-add-model-tag" class="micro-btn">+ 添加模型</button>
+            </div>
+          </div>
+
+          <!-- 默认模型 + 动态思考强度映射预览 -->
+          <div class="form-grid-2">
+            <label class="form-field">
+              <span class="field-label">默认模型</span>
+              <select id="prov-default-model" class="text-input mono-text"></select>
+            </label>
+            <label class="form-field">
+              <span class="field-label">默认思考强度（随模型自动映射）</span>
+              <select id="prov-default-effort" class="text-input"></select>
+            </label>
+          </div>
+
+          <div id="prov-mapping-preview" class="mapping-preview-banner"></div>
+
+          <label class="form-field">
+            <span class="field-label">备注说明（可选）</span>
+            <input id="prov-notes" type="text" class="text-input" placeholder="如：主力高配中转，Prompt Cache 命中率 ~95%" />
+          </label>
+
+          <!-- 测速结果与可导入的 /models 面板 -->
+          <div id="prov-test-result" class="test-result-box hidden"></div>
+
+          <div class="provider-editor-actions">
+            <div class="actions-left">
+              <button type="button" id="btn-sync-env" class="micro-btn" title="自动备份 .env.bak 并同步写入 .env 供 CLI 使用">同步写入 .env</button>
+              <button type="button" id="btn-delete-provider" class="micro-btn danger-micro">删除供应商</button>
+            </div>
+            <div class="actions-right">
+              <button type="button" id="btn-save-provider" class="subtle-action-btn">仅保存</button>
+              <button type="button" id="btn-save-activate-provider" class="primary-action-btn">保存并设为当前使用</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 通知 -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/studio.js"></script>
+</body>
+</html>

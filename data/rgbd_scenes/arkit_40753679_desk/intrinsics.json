@@ -1,0 +1,33 @@
+{
+  "dataset": "Apple ARKitScenes (real iPad Pro RGB + LiDAR depth)",
+  "video_id": "40753679",
+  "frame_id": "40753679_6792.114",
+  "split": "Training",
+  "depth_unit_meters": 0.001,
+  "depth_resolution": [
+    256,
+    192
+  ],
+  "rgb_resolution": [
+    640,
+    480
+  ],
+  "depth_intrinsics": {
+    "fx": 212.991,
+    "fy": 212.991,
+    "cx": 126.439,
+    "cy": 96.6647
+  },
+  "rgb_intrinsics": {
+    "fx": 532.4775000000001,
+    "fy": 532.4775000000001,
+    "cx": 316.09749999999997,
+    "cy": 241.66174999999998
+  },
+  "valid_depth_ratio": 1.0,
+  "depth_range_m": [
+    1.004,
+    3.568
+  ],
+  "gt_3d_boxes_used": false
+}

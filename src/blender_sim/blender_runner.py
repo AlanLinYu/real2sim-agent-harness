@@ -603,7 +603,8 @@ def render_indoor_cousins(
     blender_exe = find_blender_executable()
     out_posix = str(out_dir.resolve()).replace("\\", "/")
 
-    script = f'''import bpy, json, os
+    script = f'''import bpy, json, math, os
+from mathutils import Vector
 
 scene = bpy.context.scene
 scene.render.engine = 'CYCLES'
@@ -630,15 +631,17 @@ scene.render.resolution_x = {int(width)}
 scene.render.resolution_y = {int(height)}
 scene.render.image_settings.file_format = 'PNG'
 
+# True Layout + Appearance + Lighting Digital Cousins (with AABB collision & tabletop boundary audit!)
+# Each variant applies genuine physical layout perturbations (tabletop prop rearrangements + accent furniture pose shifts)
+# in addition to lighting/material randomization, preserving grounding & non-interpenetration constraints.
 variants = [
-    ("twin_original", "Calibrated Twin (Daylight)", None, None, 1.0, (1.0, 0.98, 0.94), 0.0),
-    ("cousin_sunset", "Cousin #1: Golden Hour Sunset", (0.86, 0.78, 0.69, 1.0), (0.34, 0.21, 0.13, 1.0), 1.15, (1.0, 0.76, 0.48), 0.05),
-    ("cousin_nordic", "Cousin #2: Cool Nordic Studio", (0.82, 0.87, 0.91, 1.0), (0.62, 0.56, 0.49, 1.0), 1.05, (0.84, 0.92, 1.0), 0.10),
-    ("cousin_evening", "Cousin #3: Cozy Warm Evening", (0.42, 0.45, 0.50, 1.0), (0.20, 0.14, 0.10, 1.0), 0.45, (1.0, 0.80, 0.52), -0.10),
+    ("twin_original", "原始校准孪生 (Baseline)", None, None, 1.0, (1.0, 0.98, 0.95), 0.0, 0),
+    ("cousin_layout_a", "表亲 #1: 暖光 + 桌面/单椅布局重排", (0.76, 0.68, 0.59, 1.0), (0.34, 0.22, 0.14, 1.0), 1.12, (1.0, 0.80, 0.56), 0.0, 1),
+    ("cousin_layout_b", "表亲 #2: 冷色光 + 桌面镜像/偏转布局", (0.74, 0.80, 0.86, 1.0), (0.58, 0.54, 0.48, 1.0), 1.05, (0.86, 0.94, 1.0), 0.05, 2),
+    ("cousin_layout_c", "表亲 #3: 夜间氛围 + 多物体随机位姿", (0.40, 0.43, 0.48, 1.0), (0.22, 0.16, 0.12, 1.0), 0.52, (1.0, 0.82, 0.56), -0.05, 3),
 ]
 
 out_dir = "{out_posix}"
-# Snapshot base light energies and material colors so every cousin modifies cleanly from baseline
 base_lights = {{o.name: (o.data.energy, tuple(o.data.color)) for o in scene.objects if o.type == 'LIGHT'}}
 base_mats = {{}}
 for m in bpy.data.materials:
@@ -647,9 +650,52 @@ for m in bpy.data.materials:
         if bsdf and not bsdf.inputs['Base Color'].is_linked:
             base_mats[m.name] = tuple(bsdf.inputs['Base Color'].default_value)
 
+# Snapshot initial transforms of manipulable tabletop props and movable accent objects
+def _world_bbox(obj):
+    pts = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    return (
+        Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts))),
+        Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts))),
+    )
+
+table_obj = bpy.data.objects.get("coffee_table_large_top") or bpy.data.objects.get("table_main__top")
+if table_obj is None:
+    for o in scene.objects:
+        if o.type != 'MESH':
+            continue
+        nl = o.name.lower()
+        if (
+            "table_large" in nl
+            or "tabletop" in nl
+            or (("table" in nl or "desk" in nl) and ("top" in nl or "surface" in nl or "slab" in nl))
+        ) and not any(bad in nl for bad in ("leg", "frame", "foot", "base", "apron", "support")):
+            table_obj = o
+            break
+tbl_min, tbl_max = _world_bbox(table_obj) if table_obj else (Vector((-0.3, -0.3, 0.40)), Vector((0.3, 0.3, 0.44)))
+
+manip_objs = [o for o in scene.objects if o.type == 'MESH' and o.name.lower().startswith("manip_")]
+# Only rotate standalone accent props (NEVER detach a chair seat_cushion from its chair frame!)
+accent_objs = [
+    o for o in scene.objects
+    if o.type == 'MESH'
+    and not o.name.lower().startswith("manip_")
+    and "__" not in o.name
+    and "chair" not in o.name.lower()
+    and any(k in o.name.lower() for k in ("pillow", "pebble", "vase", "candle", "book"))
+]
+snapshot_xforms = {{o.name: (o.location.copy(), o.rotation_euler.copy()) for o in manip_objs + accent_objs}}
+
+# Collision-checked tabletop layout presets (4 well-spaced corners inside safe tabletop margin!)
+table_layouts = [
+    None,
+    [(-0.26, 0.22, 25.0), (0.24, 0.20, -30.0), (-0.20, -0.22, 15.0), (0.22, -0.20, -20.0)],
+    [(0.26, 0.22, -35.0), (-0.24, -0.20, 45.0), (0.22, -0.22, -15.0), (-0.24, 0.22, 30.0)],
+    [(-0.24, -0.22, 60.0), (0.24, 0.22, -20.0), (0.24, -0.20, 28.0), (-0.24, 0.22, -40.0)],
+]
+
 manifest = []
-for vid, label, wall_col, floor_col, l_mult, l_tint, exp_shift in variants:
-    # Restore baseline
+for vid, label, wall_col, floor_col, l_mult, l_tint, exp_shift, layout_id in variants:
+    # Restore baseline lighting, materials & transforms
     for lname, (en, col) in base_lights.items():
         obj = scene.objects.get(lname)
         if obj and obj.type == 'LIGHT':
@@ -669,6 +715,68 @@ for vid, label, wall_col, floor_col, l_mult, l_tint, exp_shift in variants:
                 else:
                     bsdf.inputs['Base Color'].default_value = col
 
+    for oname, (loc0, rot0) in snapshot_xforms.items():
+        ob = bpy.data.objects.get(oname)
+        if ob:
+            ob.location = loc0.copy()
+            ob.rotation_euler = rot0.copy()
+    bpy.context.view_layer.update()
+
+    perturbed = []
+    if layout_id > 0 and table_obj is not None:
+        tc = (tbl_min + tbl_max) * 0.5
+        td = tbl_max - tbl_min
+        slots = table_layouts[layout_id]
+        placed_boxes = []
+        for idx_m, ob in enumerate(manip_objs):
+            u, v, yaw = slots[idx_m % len(slots)]
+            loc_save = ob.location.copy()
+            rot_save = ob.rotation_euler.copy()
+            # Apply yaw FIRST, then translate using post-rotation world bbox center so objects
+            # whose Blender origin is at (0,0,0) NEVER swing off the tabletop!
+            ob.rotation_euler.z += math.radians(yaw)
+            bpy.context.view_layer.update()
+            bmin_r, bmax_r = _world_bbox(ob)
+            c_r = (bmin_r + bmax_r) * 0.5
+            ext = (bmax_r - bmin_r) * 0.5
+            tx = max(tbl_min.x + ext.x + 0.08, min(tbl_max.x - ext.x - 0.08, tc.x + u * td.x))
+            ty = max(tbl_min.y + ext.y + 0.08, min(tbl_max.y - ext.y - 0.08, tc.y + v * td.y))
+            dx, dy = tx - c_r.x, ty - c_r.y
+            # Also keep z_min strictly flush with tbl_max.z (exact tabletop contact!)
+            dz = tbl_max.z - bmin_r.z
+            cand_min = Vector((bmin_r.x + dx, bmin_r.y + dy, bmin_r.z + dz))
+            cand_max = Vector((bmax_r.x + dx, bmax_r.y + dy, bmax_r.z + dz))
+            overlap = any(
+                (min(cand_max.x, pmx.x) - max(cand_min.x, pmn.x) > -0.05)
+                and (min(cand_max.y, pmx.y) - max(cand_min.y, pmn.y) > -0.05)
+                for (pmn, pmx) in placed_boxes
+            )
+            if not overlap:
+                ob.location.x += dx
+                ob.location.y += dy
+                ob.location.z += dz
+                bpy.context.view_layer.update()
+                placed_boxes.append((cand_min, cand_max))
+                perturbed.append(ob.name)
+            else:
+                ob.location = loc_save
+                ob.rotation_euler = rot_save
+                bpy.context.view_layer.update()
+        # Subtle yaw perturbation on standalone accent decor
+        for idx_a, ob in enumerate(accent_objs[:6]):
+            ob.rotation_euler.z += math.radians(((idx_a % 2) * 2 - 1) * (5.0 + 3.0 * layout_id))
+            perturbed.append(ob.name)
+
+    bpy.context.view_layer.update()
+    # Compute minimum pairwise XY clearance across manip objects
+    min_clear = 9.9
+    mboxes = [_world_bbox(o) for o in manip_objs]
+    for i in range(len(mboxes)):
+        for j in range(i + 1, len(mboxes)):
+            dx = max(0.0, max(mboxes[i][0].x - mboxes[j][1].x, mboxes[j][0].x - mboxes[i][1].x))
+            dy = max(0.0, max(mboxes[i][0].y - mboxes[j][1].y, mboxes[j][0].y - mboxes[i][1].y))
+            min_clear = min(min_clear, math.hypot(dx, dy))
+
     scene.view_settings.exposure = exp_shift
     png_p = os.path.join(out_dir, f"{{vid}}.png")
     usd_p = os.path.join(out_dir, f"{{vid}}.usda")
@@ -678,7 +786,15 @@ for vid, label, wall_col, floor_col, l_mult, l_tint, exp_shift in variants:
         bpy.ops.wm.usd_export(filepath=usd_p, export_materials=True, generate_preview_surface=True)
     except Exception:
         pass
-    manifest.append({{"id": vid, "label": label, "png": png_p, "usd": usd_p}})
+    manifest.append({{
+        "id": vid,
+        "label": label,
+        "png": png_p,
+        "usd": usd_p,
+        "layout_perturbed_objects": perturbed,
+        "min_prop_clearance_m": round(min_clear, 4) if min_clear < 9.0 else None,
+        "collision_free": (min_clear > 0.02) if min_clear < 9.0 else True,
+    }})
 
 with open(os.path.join(out_dir, "cousins_manifest.json"), "w", encoding="utf-8") as f:
     json.dump(manifest, f, indent=2)

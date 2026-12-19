@@ -140,6 +140,7 @@ def record_mujoco_physics_trajectory(
     }
     robot_base = list(adapter._robot_base)
     tbl = adapter.manifest["primary_table"]
+    scene_cam = adapter.manifest.get("scene_camera")
     adapter.close()
 
     if not static_rep.passed or runtime_err is not None:
@@ -150,6 +151,7 @@ def record_mujoco_physics_trajectory(
         "sample_stride": sample_stride,
         "robot_base": robot_base,
         "primary_table": tbl,
+        "scene_camera": scene_cam,
         "panda_assets_dir": str((PANDA_DIR / "assets").resolve()).replace("\\", "/"),
         "panda_visual_spec": parse_panda_visual_spec(),
         "tracked_objects": init_obj_centers,
@@ -199,6 +201,7 @@ scene = bpy.context.scene
 
 # 1. Polish Room Lighting & Glass Realism for Cinematic Living-Room Clarity
 scene.render.engine = 'CYCLES'
+scene.render.use_persistent_data = True
 scene.cycles.samples = {int(samples)}
 scene.cycles.use_adaptive_sampling = True
 scene.cycles.adaptive_threshold = 0.03
@@ -360,47 +363,56 @@ key_l = bpy.context.object; key_l.name = "Franka_Hero_Key"
 key_l.data.energy = 75; key_l.data.shape = 'DISK'; key_l.data.size = 1.8; key_l.data.color = (1.0, 0.97, 0.93)
 key_l.rotation_euler = (Vector((0.48, -0.52, 0.55)) - key_l.location).to_track_quat('-Z', 'Y').to_euler()
 
-# 6. Configure Cinematic Main Camera & Eye-in-Hand Wrist Camera (auto-adapts to V2 oblique or V1 room!)
+# 6. Configure Scene-Agnostic Main Camera & Exposure-Balanced Eye-in-Hand Wrist Camera!
 tbl = traj["primary_table"]
 tcx, tcy, _ = tbl["center"]
 tdx, tdy, _ = tbl["size"]
 z_top = float(tbl["z_top"])
-oblique_v2 = tdy > tdx
+orig_cam = scene.camera
 
-# Slightly refine key light target to the actual coffee table center
-key_l.location = Vector((-1.15, -1.35, 2.25)) if oblique_v2 else Vector((1.65, -1.95, 2.30))
+# Place soft fill light on the camera side of the coffee table (adapts automatically to any inferred room frame!)
+if orig_cam is not None:
+    _dir_xy = Vector((orig_cam.location.x - tcx, orig_cam.location.y - tcy, 0.0))
+    if _dir_xy.length > 0.1:
+        _dir_xy.normalize()
+    else:
+        _dir_xy = Vector((-0.6, -0.8, 0.0))
+    key_l.location = Vector((tcx + _dir_xy.x * 1.9, tcy + _dir_xy.y * 1.9, max(2.15, z_top + 1.65)))
+    key_l.data.energy = 55.0
+else:
+    key_l.location = Vector((-1.15, -1.35, 2.25))
 key_l.rotation_euler = (Vector((tcx, tcy, z_top + 0.15)) - key_l.location).to_track_quat('-Z', 'Y').to_euler()
-if oblique_v2:
-    scene.view_settings.exposure = -0.05
+base_exposure = 0.0
+scene.view_settings.exposure = base_exposure
 
 main_cam_data = bpy.data.cameras.new("CyclesHeroCam")
 main_cam_data.dof.use_dof = False
 main_cam = bpy.data.objects.new("CyclesHeroCam", main_cam_data)
 scene.collection.objects.link(main_cam)
 
-if CAMERA_MODE == "wide_room":
-    if oblique_v2 and scene.camera is not None:
-        # Preserve the exact matched oblique architectural wide-angle lens & framing!
-        main_cam_data.lens = scene.camera.data.lens
-        main_cam.location = scene.camera.location.copy()
-        main_cam.rotation_euler = scene.camera.rotation_euler.copy()
+if CAMERA_MODE == "wide_room" and orig_cam is not None:
+    # Preserve the exact autonomous inferred room camera!
+    main_cam_data.lens = orig_cam.data.lens
+    main_cam.location = orig_cam.location.copy()
+    main_cam.rotation_euler = orig_cam.rotation_euler.copy()
+elif orig_cam is not None:
+    # Scene-agnostic 3/4 hero close-up: sits ~2.15m from coffee table toward inferred room camera,
+    # framing Franka + coffee table + background room automatically in ANY coordinate convention!
+    to_orig = Vector((orig_cam.location.x - tcx, orig_cam.location.y - tcy, 0.0))
+    if to_orig.length > 0.1:
+        to_orig.normalize()
     else:
-        main_cam_data.lens = 27.5
-        main_cam.location = Vector((tcx + 0.10, -3.50, 1.58))
-        tgt = Vector((tcx, 0.35, 0.85))
-        main_cam.rotation_euler = (tgt - main_cam.location).to_track_quat('-Z', 'Y').to_euler()
+        to_orig = Vector((-0.55, -0.83, 0.0))
+    main_cam_data.lens = 25.0
+    hero_dist = min(2.35, max(1.75, (orig_cam.location - Vector((tcx, tcy, z_top))).length * 0.68))
+    main_cam.location = Vector((tcx + to_orig.x * hero_dist, tcy + to_orig.y * hero_dist, z_top + 0.86))
+    tgt = Vector(((tcx + rbase[0]) * 0.5 + (tcx - rbase[0]) * 0.35, (tcy + rbase[1]) * 0.5 + (tcy - rbase[1]) * 0.35, z_top + 0.28))
+    main_cam.rotation_euler = (tgt - main_cam.location).to_track_quat('-Z', 'Y').to_euler()
 else:
-    if oblique_v2:
-        # Hero 3/4 oblique living-room framing for V2: frames Franka (left-center) + glass table + right-wall sofa + 6 prints + tripod lamp!
-        main_cam_data.lens = 25.0
-        main_cam.location = Vector((-1.08, -1.62, z_top + 0.88))
-        tgt = Vector((tcx + 0.15, tcy + 0.38, z_top + 0.30))
-        main_cam.rotation_euler = (tgt - main_cam.location).to_track_quat('-Z', 'Y').to_euler()
-    else:
-        main_cam_data.lens = 27.5
-        main_cam.location = Vector((tcx + 1.32, tcy - 1.86, z_top + 0.98))
-        tgt = Vector((tcx + 0.02, tcy + 0.48, z_top + 0.30))
-        main_cam.rotation_euler = (tgt - main_cam.location).to_track_quat('-Z', 'Y').to_euler()
+    main_cam_data.lens = 27.5
+    main_cam.location = Vector((tcx + 1.32, tcy - 1.86, z_top + 0.98))
+    tgt = Vector((tcx + 0.02, tcy + 0.48, z_top + 0.30))
+    main_cam.rotation_euler = (tgt - main_cam.location).to_track_quat('-Z', 'Y').to_euler()
 
 wrist_cam_data = bpy.data.cameras.new("CyclesWristCam")
 wrist_cam_data.lens = 24.0
@@ -433,7 +445,8 @@ for seq_idx, kf_idx in enumerate(indices):
             ob.location = Vector(snap[oname]["pos"])
             ob.rotation_quaternion = Quaternion(snap[oname]["quat"])
 
-    # Main photorealistic Cycles OPTIX render
+    # Main Cycles OPTIX render
+    scene.view_settings.exposure = base_exposure
     scene.camera = main_cam
     scene.render.resolution_x = {int(width)}
     scene.render.resolution_y = {int(height)}
@@ -441,14 +454,16 @@ for seq_idx, kf_idx in enumerate(indices):
     scene.render.filepath = os.path.join(OUT_DIR, f"cycles_main_{{seq_idx:04d}}.png")
     bpy.ops.render.render(write_still=True)
 
-    # Optional eye-in-hand Cycles OPTIX wrist camera render
+    # Optional eye-in-hand Cycles OPTIX wrist camera render (lower exposure prevents glass glare washout!)
     if RENDER_WRIST:
+        scene.view_settings.exposure = base_exposure - 0.65
         scene.camera = wrist_cam
-        scene.render.resolution_x = 360
-        scene.render.resolution_y = 270
-        scene.cycles.samples = max(14, {int(samples)} // 2)
+        scene.render.resolution_x = 320
+        scene.render.resolution_y = 240
+        scene.cycles.samples = max(12, {int(samples)} // 2)
         scene.render.filepath = os.path.join(OUT_DIR, f"cycles_wrist_{{seq_idx:04d}}.png")
         bpy.ops.render.render(write_still=True)
+        scene.view_settings.exposure = base_exposure
 
 print("CYCLES_REPLAY_OK", len(indices))
 '''

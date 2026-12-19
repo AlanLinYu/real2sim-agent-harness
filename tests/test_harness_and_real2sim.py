@@ -32,6 +32,7 @@ from src.real2sim import (
 from scripts.eval_benchmark import bootstrap_ci
 from src.blender_sim.blender_runner import audit_blender_code
 from src.blender_sim.astra_indoor_pipeline import compute_visual_alignment_metrics
+from src.blender_sim.autonomous_real2sim import BLUEPRINT_SYSTEM_PROMPT, CRITIC_SYSTEM_PROMPT, MODULE_SYSTEM_PROMPT
 from src.blender_sim.blender_to_mujoco import BlenderRoomFrankaAdapter
 from src.blender_sim.cycles_robot_renderer import FRANKA_BODY_NAMES, parse_panda_visual_spec
 
@@ -327,4 +328,52 @@ def test_cycles_robot_renderer_visual_spec_and_oblique_v2_mass(tmp_path: Path):
     assert adapter._robot_base[0] < 0.0
     bid = adapter._mj.mj_name2id(adapter.model, adapter._mj.mjtObj.mjOBJ_BODY, "manip_green_vase")
     assert 0.05 < float(adapter.model.body_mass[bid]) < 0.25, "Visual mesh must not inflate rigid-body mass!"
+    adapter.close()
+
+
+def test_scene_agnostic_obstacle_aware_robot_placement_and_prompt_hygiene(tmp_path: Path):
+    import json
+
+    # 1. Verify autonomous Real2Sim system prompts contain zero hardcoded room coordinates
+    combined = BLUEPRINT_SYSTEM_PROMPT + MODULE_SYSTEM_PROMPT + CRITIC_SYSTEM_PROMPT
+    for forbidden_hardcode in ("1.85", "right_wall_x", "17.2mm", "nordic_living_room"):
+        assert forbidden_hardcode not in combined
+
+    # 2. Verify obstacle-aware Franka pedestal automatically avoids an obstacle blocking the -Y side
+    cube_obj = (
+        "v -0.02 -0.02 -0.04\nv 0.02 -0.02 -0.04\nv 0.02 0.02 -0.04\nv -0.02 0.02 -0.04\n"
+        "v -0.02 -0.02 0.04\nv 0.02 -0.02 0.04\nv 0.02 0.02 0.04\nv -0.02 0.02 0.04\n"
+        "f 1 2 3\nf 1 3 4\nf 5 7 6\nf 5 8 7\nf 1 5 6\nf 1 6 2\n"
+        "f 2 6 7\nf 2 7 3\nf 3 7 8\nf 3 8 4\nf 4 8 5\nf 4 5 1\n"
+    )
+    (tmp_path / "env_floor.obj").write_text(cube_obj, encoding="utf-8")
+    (tmp_path / "manip_vase.obj").write_text(cube_obj, encoding="utf-8")
+    manifest = {
+        "source_blend": "obstacle_aware_ci.blend",
+        "primary_table": {
+            "name": "coffee_table_large_top",
+            "center": [0.0, 0.0, 0.43],
+            "size": [0.70, 0.70, 0.01],
+            "z_top": 0.435,
+            "area": 0.49,
+        },
+        "all_tables": [
+            {"name": "coffee_table_large_top", "center": [0.0, 0.0, 0.43], "size": [0.70, 0.70, 0.01], "z_top": 0.435, "area": 0.49}
+        ],
+        "env_groups": [
+            {"id": "floor", "mesh_file": "env_floor.obj", "rgba": [0.7, 0.6, 0.5, 1.0], "roughness": 0.4, "metallic": 0.0, "num_verts": 8, "num_tris": 12}
+        ],
+        "manipulable_objects": [
+            {"name": "manip_green_vase", "mesh_file": "manip_vase.obj", "position": [0.10, 0.05, 0.48], "size": [0.045, 0.045, 0.08], "rgba": [0.05, 0.35, 0.2, 1.0], "movable": True},
+        ],
+        "scene_camera": {"location": [-1.8, -1.8, 1.3], "forward": [0.7, 0.7, -0.2], "lens_mm": 22.0},
+        # Place a blocking sofa on -Y and +X so only -X (camera-facing open side!) is unobstructed
+        "obstacle_bboxes": [
+            {"name": "blocking_table_neg_y", "min": [-0.4, -0.9, 0.0], "max": [0.4, -0.4, 0.5]},
+            {"name": "blocking_sofa_pos_x", "min": [0.4, -1.0, 0.0], "max": [1.3, 1.0, 0.8]},
+        ],
+    }
+    (tmp_path / "bridge_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    adapter = BlenderRoomFrankaAdapter(tmp_path, record_video=False)
+    assert adapter._robot_base[0] < -0.4, f"Expected unobstructed -X placement, got {adapter._robot_base}"
     adapter.close()

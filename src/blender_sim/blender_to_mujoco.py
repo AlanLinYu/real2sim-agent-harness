@@ -142,13 +142,17 @@ for obj in meshes:
     if not verts or not tris:
         continue
 
-    # Detect tabletop support collision surfaces
-    if ("tabletop" in nl or "table_large_top" in nl or "coffee_table" in nl) and "leg" not in nl and "frame" not in nl and "shelf" not in nl:
+    # Detect tabletop support collision surfaces (scene-agnostic: handles table_main__top, coffee_table_large_top, desk__top, etc.)
+    is_table_top_name = (
+        ("tabletop" in nl or "table_large_top" in nl or "coffee_table" in nl or (("table" in nl or "desk" in nl) and ("top" in nl or "surface" in nl or "slab" in nl)))
+        and not any(bad in nl for bad in ("leg", "frame", "shelf", "foot", "pad", "apron", "base", "support", "trim", "edge"))
+    )
+    if is_table_top_name:
         xs = [v[0] for v in verts]; ys = [v[1] for v in verts]; zs = [v[2] for v in verts]
         bmin = [min(xs), min(ys), min(zs)]
         bmax = [max(xs), max(ys), max(zs)]
         dims = [bmax[i] - bmin[i] for i in range(3)]
-        if dims[0] > 0.4 and dims[1] > 0.3 and dims[2] < 0.15:
+        if dims[0] > 0.4 and dims[1] > 0.3 and dims[2] < 0.15 and 0.35 <= bmax[2] <= 1.15:
             table_surfaces.append({{
                 "name": nm,
                 "center": [round((bmin[i] + bmax[i]) * 0.5, 5) for i in range(3)],
@@ -191,12 +195,44 @@ primary_table = table_surfaces[0] if table_surfaces else {{
     "area": 0.8784,
 }}
 
+# Export inferred Blender camera & furniture obstacle footprints for scene-agnostic Franka placement
+scene_cam_info = None
+if bpy.context.scene.camera is not None:
+    _c = bpy.context.scene.camera
+    _fwd = _c.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))
+    scene_cam_info = {{
+        "location": [round(float(v), 4) for v in _c.location],
+        "forward": [round(float(v), 4) for v in _fwd.normalized()],
+        "lens_mm": round(float(_c.data.lens), 2),
+    }}
+
+_primary_table_prefix = primary_table["name"].split("__", 1)[0].lower()
+obstacle_bboxes = []
+for obj in meshes:
+    nl = obj.name.lower()
+    if (
+        nl.startswith("manip_")
+        or nl.startswith(_primary_table_prefix)
+        or any(k in nl for k in ("floor", "rug", "carpet", "ceil", "roof", "coffee_table_large", "table_large", "table_main", "baseboard"))
+    ):
+        continue
+    pts = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    xs = [p.x for p in pts]; ys = [p.y for p in pts]; zs = [p.z for p in pts]
+    if max(zs) > 0.22 and min(zs) < 1.2:
+        obstacle_bboxes.append({{
+            "name": obj.name,
+            "min": [round(min(xs), 4), round(min(ys), 4), round(min(zs), 4)],
+            "max": [round(max(xs), 4), round(max(ys), 4), round(max(zs), 4)],
+        }})
+
 manifest = {{
     "source_blend": "{str(blend_path.resolve()).replace(chr(92), '/')}",
     "primary_table": primary_table,
     "all_tables": table_surfaces,
     "manipulable_objects": manip_objs,
     "env_groups": env_groups,
+    "scene_camera": scene_cam_info,
+    "obstacle_bboxes": obstacle_bboxes,
 }}
 with open(os.path.join(OUT_DIR, "bridge_manifest.json"), "w", encoding="utf-8") as f:
     json.dump(manifest, f, indent=2)
@@ -288,16 +324,79 @@ def _build_living_room_franka_xml(
     tdx, tdy, _ = tbl["size"]
     z_top = float(tbl["z_top"])
 
-    # Auto-orient 7-DOF Franka Panda cleanly next to the coffee table's open long edge:
-    # - Oblique right-wall room (V2: table longer along Y, sofa on +X): mount on -X open rug facing +X (quat="1 0 0 0")
-    # - Straight-on room (V1: table longer along X, sofa on +Y): mount on -Y facing +Y (quat="0.7071068 0 0 0.7071068")
-    oblique_right_wall = tdy > tdx
-    if oblique_right_wall:
-        robot_base = [tcx - tdx * 0.5 - 0.19, tcy, z_top - 0.03]
-        robot_quat = "1 0 0 0"
+    # Scene-agnostic automatic Franka pedestal placement:
+    # Evaluates all 4 sides of primary_table against obstacle_bboxes, manip reachability, and scene_camera sightline!
+    scene_cam = manifest.get("scene_camera")
+    obstacles = manifest.get("obstacle_bboxes") or []
+    manip_positions = [m["position"] for m in manifest.get("manipulable_objects", [])]
+
+    if scene_cam is not None:
+        cam_xy = np.array(scene_cam["location"][:2], dtype=np.float64)
+        tbl_xy = np.array([tcx, tcy], dtype=np.float64)
+        cam_dir_xy = cam_xy - tbl_xy
+        if np.linalg.norm(cam_dir_xy) > 1e-4:
+            cam_dir_xy /= np.linalg.norm(cam_dir_xy)
+
+        def _yaw_quat_wxyz(yaw_rad: float) -> str:
+            return f"{float(np.cos(yaw_rad * 0.5)):.7f} 0 0 {float(np.sin(yaw_rad * 0.5)):.7f}"
+
+        hx, hy = tdx * 0.5, tdy * 0.5
+        # Evaluate 4 cardinal edges + 4 diagonal corners so meeting rooms with chairs on 3 sides
+        # still place the Franka pedestal in a 100% collision-free open floor spot (zero chair overlap!).
+        raw_spots = [
+            ("neg_x", [tcx - hx - 0.19, tcy, z_top - 0.03], True),
+            ("pos_x", [tcx + hx + 0.19, tcy, z_top - 0.03], True),
+            ("neg_y", [tcx, tcy - hy - 0.19, z_top - 0.03], True),
+            ("pos_y", [tcx, tcy + hy + 0.19, z_top - 0.03], True),
+            ("corner_px_ny", [tcx + hx + 0.12, tcy - hy - 0.12, z_top - 0.03], False),
+            ("corner_nx_ny", [tcx - hx - 0.12, tcy - hy - 0.12, z_top - 0.03], False),
+            ("corner_px_py", [tcx + hx + 0.12, tcy + hy + 0.12, z_top - 0.03], False),
+            ("corner_nx_py", [tcx - hx - 0.12, tcy + hy + 0.12, z_top - 0.03], False),
+        ]
+        candidates = []
+        for sid, rpos, is_cardinal in raw_spots:
+            in_dx = tcx - rpos[0]
+            in_dy = tcy - rpos[1]
+            yaw = float(np.arctan2(in_dy, in_dx))
+            out_v = np.array([-in_dx, -in_dy], dtype=np.float64)
+            n_out = float(np.linalg.norm(out_v))
+            if n_out > 1e-6:
+                out_v /= n_out
+            candidates.append((sid, rpos, _yaw_quat_wxyz(yaw), out_v, is_cardinal))
+
+        best_score = -1e9
+        robot_base = candidates[0][1]
+        robot_quat = candidates[0][2]
+        for _sid, rpos, rquat, out_dir, is_cardinal in candidates:
+            rx, ry = rpos[0], rpos[1]
+            # Check obstacle clearance around pedestal (radius 0.22m, Z overlapping pedestal [0.02, 1.35])
+            blocked = 0
+            for ob in obstacles:
+                bmn, bmx = ob["min"], ob["max"]
+                if bmx[2] < 0.02 or bmn[2] > 1.35:
+                    continue
+                if (bmn[0] - 0.22 <= rx <= bmx[0] + 0.22) and (bmn[1] - 0.22 <= ry <= bmx[1] + 0.22):
+                    blocked += 1
+            # Check max radial reach to movable manip objects (Franka optimal <= 0.78m)
+            max_r = max((np.hypot(mp[0] - rx, mp[1] - ry) for mp in manip_positions), default=0.45)
+            reach_pen = max(0.0, max_r - 0.78) * 18.0
+            # Strongly prefer 0-collision open floor, then good reach & camera sightline (avoid directly blocking camera!)
+            cam_align = float(np.dot(out_dir, cam_dir_xy))
+            # Slightly prefer off-camera-axis or open side; keep cardinal bonus when both are unobstructed
+            score = -blocked * 60.0 - reach_pen + (0.35 if is_cardinal else 0.0) + cam_align * 1.2 - max_r * 1.2
+            if score > best_score:
+                best_score = score
+                robot_base = rpos
+                robot_quat = rquat
+        oblique_right_wall = tdy > tdx
     else:
-        robot_base = [tcx, tcy - tdy * 0.5 - 0.10, z_top - 0.03]
-        robot_quat = "0.7071068 0 0 0.7071068"
+        oblique_right_wall = tdy > tdx
+        if oblique_right_wall:
+            robot_base = [tcx - tdx * 0.5 - 0.19, tcy, z_top - 0.03]
+            robot_quat = "1 0 0 0"
+        else:
+            robot_base = [tcx, tcy - tdy * 0.5 - 0.10, z_top - 0.03]
+            robot_quat = "0.7071068 0 0 0.7071068"
 
     worldbody = root.find("worldbody")
     link0 = worldbody.find("body[@name='link0']")
@@ -458,8 +557,19 @@ def _build_living_room_franka_xml(
         },
     )
 
-    # Two showcase cameras adapted cleanly to either oblique right-wall (V2) or straight-on (V1) layout:
-    if oblique_right_wall:
+    # Two showcase cameras adapted cleanly from inferred scene_camera or layout fallback:
+    if scene_cam is not None:
+        sc_loc = np.array(scene_cam["location"], dtype=np.float64)
+        tbl_c = np.array([tcx, tcy, z_top + 0.22], dtype=np.float64)
+        to_cam = sc_loc - tbl_c
+        to_cam_xy = np.array([to_cam[0], to_cam[1], 0.0])
+        if np.linalg.norm(to_cam_xy) > 1e-4:
+            to_cam_xy /= np.linalg.norm(to_cam_xy)
+        cam_pos = np.array([tcx + to_cam_xy[0] * 1.95, tcy + to_cam_xy[1] * 1.95, z_top + 0.90])
+        cam_tgt = np.array([tcx, tcy, z_top + 0.22])
+        w_pos = sc_loc
+        w_tgt = sc_loc + np.array(scene_cam["forward"], dtype=np.float64) * 3.0
+    elif oblique_right_wall:
         cam_pos = np.array([-0.92, -1.35, z_top + 0.88])
         cam_tgt = np.array([tcx + 0.12, tcy + 0.15, z_top + 0.24])
         w_pos = np.array([-1.05, -2.15, 1.24])
@@ -878,3 +988,78 @@ class BlenderRoomFrankaAdapter(BaseSimAdapter):
 
     def close(self) -> None:
         self._close_renderers()
+
+
+def audit_mujoco_static_settling(
+    adapter: BlenderRoomFrankaAdapter,
+    settle_seconds: float = 2.0,
+    max_drift_mm: float = 2.0,
+    max_tilt_deg: float = 5.0,
+) -> Dict[str, Any]:
+    """
+    MuJoCo 静态重力沉降审计门禁（零机械臂动作）：
+    在真实重力与接触约束下静置 `settle_seconds` 秒，测量每个可抓取 `manip_*` 刚体的
+    最大 3D 位移（毫米）与姿态倾角（度），捕获浮空跌落、穿模弹飞或倾倒隐患。
+    """
+    mj = adapter._mj
+    dt = float(adapter.model.opt.timestep)
+    steps = max(1, int(round(settle_seconds / max(dt, 1e-5))))
+
+    init_poses: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
+    manifest_pos_map: Dict[str, Tuple[List[float], List[float]]] = {
+        mo["name"]: (mo["position"], mo["size"]) for mo in adapter.manifest.get("manipulable_objects", [])
+    }
+    for name, spec in adapter._obj_meta.items():
+        if not spec.get("movable", True):
+            continue
+        bid = mj.mj_name2id(adapter.model, mj.mjtObj.mjOBJ_BODY, name)
+        if bid >= 0:
+            init_poses[name] = (adapter.data.xpos[bid].copy(), adapter.data.xquat[bid].copy())
+
+    for _ in range(steps):
+        mj.mj_step(adapter.model, adapter.data)
+
+    per_object: Dict[str, Dict[str, Any]] = {}
+    worst_drift_mm = 0.0
+    worst_tilt_deg = 0.0
+    failures: List[str] = []
+    z_top = float(adapter.manifest["primary_table"]["z_top"])
+
+    for name, (p0, q0) in sorted(init_poses.items()):
+        bid = mj.mj_name2id(adapter.model, mj.mjtObj.mjOBJ_BODY, name)
+        p1 = adapter.data.xpos[bid].copy()
+        q1 = adapter.data.xquat[bid].copy()
+        drift_mm = float(np.linalg.norm(p1 - p0) * 1000.0)
+        dot_q = float(np.clip(abs(np.dot(q0, q1)), 0.0, 1.0))
+        tilt_deg = float(np.degrees(2.0 * np.arccos(dot_q)))
+        raw_z_err_mm = 0.0
+        if name in manifest_pos_map:
+            m_pos, m_sz = manifest_pos_map[name]
+            expected_z = z_top + float(m_sz[2]) * 0.5
+            raw_z_err_mm = abs(float(m_pos[2]) - expected_z) * 1000.0
+        worst_drift_mm = max(worst_drift_mm, drift_mm)
+        worst_tilt_deg = max(worst_tilt_deg, tilt_deg)
+        dropped = bool(p1[2] < z_top - 0.08)
+        obj_ok = (drift_mm <= max_drift_mm) and (tilt_deg <= max_tilt_deg) and (not dropped)
+        if not obj_ok:
+            failures.append(f"{name}: drift={drift_mm:.2f}mm, tilt={tilt_deg:.2f}deg, dropped={dropped}")
+        per_object[name] = {
+            "drift_mm": round(drift_mm, 3),
+            "tilt_deg": round(tilt_deg, 3),
+            "raw_blender_z_err_mm": round(raw_z_err_mm, 3),
+            "z_final_m": round(float(p1[2]), 4),
+            "dropped": dropped,
+            "ok": obj_ok,
+        }
+
+    return {
+        "passed": len(failures) == 0 and len(per_object) > 0,
+        "settle_seconds": float(settle_seconds),
+        "sim_steps": steps,
+        "max_allowed_drift_mm": float(max_drift_mm),
+        "max_allowed_tilt_deg": float(max_tilt_deg),
+        "worst_drift_mm": round(worst_drift_mm, 3),
+        "worst_tilt_deg": round(worst_tilt_deg, 3),
+        "failures": failures,
+        "per_object": per_object,
+    }
