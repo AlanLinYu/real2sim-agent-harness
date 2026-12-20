@@ -109,7 +109,9 @@ def evaluate_exit_gates(
         gate_failures.append(
             f"GATE_A_GEOMETRY_FAILED: collisions={geom_audit.get('collision_count')} "
             f"below_floor={geom_audit.get('below_floor_count')} floating={geom_audit.get('floating_count')} "
-            f"cam_ok={geom_audit.get('camera_locked_ok')} detail={geom_audit.get('collisions')}"
+            f"disconnected_groups={geom_audit.get('disconnected_group_count', 0)} "
+            f"cam_ok={geom_audit.get('camera_locked_ok')} "
+            f"col_detail={geom_audit.get('collisions')} disc_detail={geom_audit.get('disconnected_groups')}"
         )
 
     cov_v = float(depth_audit.get("depth_coverage_pct", 0.0))
@@ -155,12 +157,20 @@ Your goal: reconstruct the real-world indoor RGB-D scene into a **clean, physica
    - **Floor-standing furniture (`chair`, `table`, `trash_bin`, etc.) MUST touch `Z = 0.000m` directly!** NEVER place a chair on top of a trash bin, and NEVER shrink an occluded chair down to its partial visible LiDAR box (`0.37m` mini chair)! Build all matching office chairs in the room at a **consistent full adult scale** (seat top `~0.46m`, total height `~0.94-1.00m`, 5-star caster base cleanly at `Z = 0.000m`, tucked near the table with zero BVHTree collision!).
    - **Edge-clipped architectural openings** (`clipped_by_image_edge` on doors/glass partitions): extend them to normal full architectural width (`~0.85-1.05m` wide, `~2.05-2.15m` tall) flush against the wall — NEVER leave a narrow 20cm blue sliver!
    - **Seal wall-to-wall corners** cleanly by overlapping walls slightly behind the corner (`+0.15m` past intersection) so `depth_coverage_pct >= 99.5%` with zero black seam cracks. Extend the ceiling slab over the full room (`x in [-2.5, +2.5], y in [-2.5, +1.5]`, `z >= 2.45m`).
-   - **PHYSICAL COMMONSENSE & STRUCTURAL CONTINUITY (ZERO IMPOSSIBLE GEOMETRY!)**:
-     * **Continuous load-bearing supports**: Every table leg/pedestal MUST be symmetric and connect continuously from the underside of `table_main__top` all the way down to `Z = 0.000m` — NEVER leave random extra asymmetric sticks or floating short stubs beneath a table!
-     * **Cables & wall fixtures**: Hanging TV/power cords MUST run continuously from the TV bottom edge down to the floor/baseboard or a wall outlet box pinned flush to the wall — NEVER leave rigid floating rods ending abruptly in mid-air!
-     * **Structurally connected furniture**: Chair backrests, armrests, seat cushions, central pneumatic stem, and 5-star caster legs MUST connect cleanly as a real ergonomic office chair — NEVER leave detached floating slat bars or awkward protruding corner horns!
+   - **PHYSICAL COMMONSENSE & HARD INTRA-GROUP STRUCTURAL CONNECTIVITY GATE (`disconnected_group_count == 0`)**:
+     * `audit_scene_geometry` runs a deterministic **3D BVHTree Connected-Components Graph** on EVERY multi-part furniture/object group (`chair_*`, `table_*`, `trash_bin`, `tv_monitor`, etc.) and **HARD-FAILS** if ANY sub-part is separated from the main body by `> 1.2 cm`!
+     * **IMPORTANT — INTRA-GROUP JOINERY IS ALLOWED & REQUIRED**: Sub-parts inside the SAME `<group>__*` NEVER trigger inter-object collision checks! Deliberately overlap/embed mating joints by **5–15 mm** (mortise-and-tenon joinery) so every assembly forms ONE solid, physically connected structure (`num_components == 1`).
+     * **Continuous load-bearing supports**: Every table leg/pedestal MUST be symmetric and embed cleanly into the underside of `table_main__top` all the way down to `Z = 0.000m` — NEVER leave random extra asymmetric sticks or floating short stubs beneath a table!
+     * **Cables & wall fixtures**: Hanging TV/power cords MUST embed into the bottom/back of `tv_monitor__screen` and run continuously down to the floor/baseboard or a wall outlet box pinned flush to the wall — NEVER leave rigid floating rods ending abruptly in mid-air!
+     * **Ergonomic office chair anatomy (ZERO FLOATING SLATS OR DETACHED ARMRESTS!)**:
+       1. Build every chair in a clean local coordinate helper (then transform/rotate as ONE unified parented assembly!) so every joint math is exact:
+          - **5-star base (`Z=0`)**: 5 dual-wheel casters touching `Z=0`, 5 angled star arms embedded into a central hub, vertical gas-lift cylinder embedded from hub up into an under-seat tilt mechanism box;
+          - **Seat cushion**: contoured beveled seat pad embedded cleanly on top of the under-seat tilt mechanism;
+          - **Joined L-bracket armrests**: vertical/angled armrest support posts MUST start **embedded inside the underside/side edge of the seat cushion or under-seat mechanism** (ZERO air gap!) and rise continuously into ergonomic horizontal armrest pads;
+          - **Solid rear lumbar spine + closed backrest frame + continuous mesh panel**: build a **thick curved J-bar / Y-bracket rear spine** embedded from the under-seat tilt mechanism up into a **closed continuous curved perimeter backrest frame** (smooth beveled frame, NO ugly protruding horns!), with a **single continuous contoured dark mesh/ribbed fabric panel embedded INSIDE the perimeter frame**!
+       2. **FORBIDDEN**: NEVER construct a chair backrest out of dozens of tiny floating horizontal ladder sticks/slats (`mesh_slat_0_0`, etc.)! Always use a solid continuous curved perimeter frame + continuous contoured dark mesh panel (with fine procedural ribbed/mesh normal/roughness shader) so the chair looks like a real Herman Miller / Steelcase office chair from EVERY camera angle!
      * **Gravity-stable tabletop rigid bodies**: Every `manip_*` item MUST have a flat stable base flush on `table_main__top` (`z_min == surface_z_m`) with realistic aspect ratio so it stays rock-steady (`<2mm` drift) under MuJoCo 9.81 m/s² gravity!
-   - **True structural details from Real RGB Photo**: match leg count/style carefully from the photo, build curved black mesh/ribbed rolling office chairs (clean CAD/Sim-Ready continuous curved outer frame + dark mesh backrest + seat cushion + T-armrests + 5-star caster base), slim dark TV with continuous cords pinned cleanly to the back wall, and tall light-gray rectangular trash bin tucked in the back-right corner resting directly on `Z = 0.000m` behind the back-right chair!
+   - **True structural details from Real RGB Photo**: match leg count/style carefully from the photo, build sleek black ergonomic mesh rolling office chairs with fully joined L-armrests and continuous rear lumbar spine + curved mesh backrest panel, slim dark TV with continuous cords pinned cleanly to the back wall, and tall light-gray rectangular trash bin tucked in the back-right corner resting directly on `Z = 0.000m` behind the back-right chair!
 4. **NATURAL PBR MATERIALS & BALANCED LIGHTING (NO NEON ORANGE!)**:
    - Use `search_polyhaven_assets` -> `download_polyhaven_asset` -> `set_polyhaven_texture` for natural wood veneer on `table_main__top` (e.g., warm light oak/maple wood grain — NEVER flat neon carrot-orange or blown-out white!), subtle matte dark charcoal carpet on `floor__*`, and smooth soft warm-white painted drywall on `wall_*` (disable/lower heavy bump `<= 0.04`).
    - Keep Cycles AgX lighting balanced (`80~160 W` soft overhead area lights, warm-neutral `(1.0, 0.96, 0.90)`) so wood grain stays crisp and natural without specular whiteout.
@@ -182,7 +192,7 @@ AUDITOR_SYSTEM_INSTRUCTIONS = """You are an **Independent Sim-Ready Real2Sim Qua
 Evaluate the scene for **Embodied AI physics simulation & manipulation readiness** — NOT Hollywood VFX photorealism! Clean CAD-style procedural office chairs with realistic full proportions are completely acceptable and expected; tiny pixel-edge depth errors on slatted/mesh chair backs or imperfect wall reflections are NOT reasons to reject!
 
 However, BE STRICT on real **structural, physical, and glaring visual errors**. Reject (`"approved": false`) if ANY of these exist:
-1. **Physics, Commonsense & Grounding Bugs**: `collision_count > 0`, `below_floor_count > 0`, `floating_count > 0`, `camera_locked_ok == False`, ANY chair shrunk into a mini stool or resting on top of another object instead of the floor (`Z=0`), physically impossible disconnected/floating sub-parts (e.g. asymmetric floating table-leg stubs, rigid TV cords ending abruptly in mid-air, detached chair slats/protruding corner horns), or missing/floating `manip_*` tabletop items.
+1. **Physics, Commonsense, Structural Connectivity & Grounding Bugs**: `collision_count > 0`, `below_floor_count > 0`, `floating_count > 0`, `disconnected_group_count > 0`, `camera_locked_ok == False`, ANY chair shrunk into a mini stool or resting on top of another object instead of the floor (`Z=0`), ANY chair armrest post floating above the seat with an air gap, ANY chair backrest floating unattached behind the seat or built from ugly disconnected floating ladder sticks instead of a joined curved frame + continuous mesh panel + lumbar spine, asymmetric floating table-leg stubs, rigid TV cords ending abruptly in mid-air, or missing/floating `manip_*` tabletop items.
 2. **Macro Layout & Completeness**: `depth_coverage_pct < 99.5%`, major wall/floor/table plane depth bias `> 6.0 cm`, a door/glass partition reduced to a bizarre narrow 20cm blue strip instead of a full door width, trash bin in the wrong corner, or a missing chair/TV.
 3. **Glaring Material Failures**: Blown-out pure white tabletop, neon carrot-orange / plastic-yellow tabletop instead of natural light oak wood, heavily rough exterior-stucco bump on interior drywall, or huge black diagonal ceiling shadow across walls.
 
@@ -368,7 +378,17 @@ def _run_independent_vlm_auditor(
                 + json.dumps(
                     {
                         k: latest_geom_audit.get(k)
-                        for k in ("passed", "mesh_count", "group_count", "collision_count", "below_floor_count", "floating_count", "camera_locked_ok")
+                        for k in (
+                            "passed",
+                            "mesh_count",
+                            "group_count",
+                            "collision_count",
+                            "below_floor_count",
+                            "floating_count",
+                            "disconnected_group_count",
+                            "disconnected_groups",
+                            "camera_locked_ok",
+                        )
                     },
                     indent=2,
                 )
@@ -415,10 +435,21 @@ def _run_independent_vlm_auditor(
     if aud_reason["responses_reasoning"] is not None:
         aud_kwargs["reasoning"] = aud_reason["responses_reasoning"]
 
-    with cli.responses.stream(**aud_kwargs) as st:
-        for _ in st:
-            pass
-        resp = st.get_final_response()
+    resp = None
+    try:
+        with cli.responses.stream(**aud_kwargs) as st:
+            for _ in st:
+                pass
+            resp = st.get_final_response()
+    except RuntimeError as exc:
+        if "response.created" not in str(exc):
+            raise
+        raw_st = cli.responses.create(stream=True, **aud_kwargs)
+        for ev in raw_st:
+            if getattr(ev, "type", "") == "response.completed" and getattr(ev, "response", None) is not None:
+                resp = ev.response
+        if resp is None:
+            raise RuntimeError("Raw SSE fallback completed without response.completed event")
     raw = (getattr(resp, "output_text", "") or "").strip()
     m = re.search(r"\{.*\}", raw, re.S)
     if not m:
@@ -686,19 +717,22 @@ def run_rgbd_mcp_real2sim(
             )
             dirty_since_last_render = False
             sc0 = _composite_score(latest_depth_audit)
-            checkpoints["ckpt_01"] = {
-                "path": str(Path(resume_checkpoint).resolve()),
-                "tag": "resume_baseline",
-                "mae_cm": latest_depth_audit["depth_mae_cm"],
-                "within_10cm_pct": latest_depth_audit["depth_within_10cm_pct"],
-                "cov_pct": latest_depth_audit["depth_coverage_pct"],
-                "ssim": latest_depth_audit["rgb_ssim"],
-                "score": sc0,
-            }
-            best_ckpt_id = "ckpt_01"
-            best_score = sc0
+            if latest_geom_audit.get("passed"):
+                checkpoints["ckpt_01"] = {
+                    "path": str(Path(resume_checkpoint).resolve()),
+                    "tag": "resume_baseline",
+                    "mae_cm": latest_depth_audit["depth_mae_cm"],
+                    "within_10cm_pct": latest_depth_audit["depth_within_10cm_pct"],
+                    "cov_pct": latest_depth_audit["depth_coverage_pct"],
+                    "ssim": latest_depth_audit["rgb_ssim"],
+                    "score": sc0,
+                }
+                best_ckpt_id = "ckpt_01"
+                best_score = sc0
             print(
-                f"[MCP-V2] Resume baseline render: MAE={latest_depth_audit['depth_mae_cm']}cm "
+                f"[MCP-V2] Resume baseline render: geom_pass={latest_geom_audit.get('passed')} "
+                f"disc={latest_geom_audit.get('disconnected_group_count', 0)} "
+                f"MAE={latest_depth_audit['depth_mae_cm']}cm "
                 f"(<10cm={latest_depth_audit['depth_within_10cm_pct']}%, cov={latest_depth_audit['depth_coverage_pct']}%) "
                 f"SSIM={latest_depth_audit['rgb_ssim']} hotspots={len(latest_depth_audit.get('residual_3d_hotspots', []))}",
                 flush=True,
@@ -725,7 +759,17 @@ def run_rgbd_mcp_real2sim(
             }
             if latest_geom_audit is not None:
                 pinned_payload["latest_geometry_audit"] = {
-                    k: latest_geom_audit.get(k) for k in ("passed", "collision_count", "collisions", "below_floor", "floating", "camera_locked_ok")
+                    k: latest_geom_audit.get(k)
+                    for k in (
+                        "passed",
+                        "collision_count",
+                        "collisions",
+                        "below_floor",
+                        "floating",
+                        "disconnected_group_count",
+                        "disconnected_groups",
+                        "camera_locked_ok",
+                    )
                 }
             if latest_depth_audit is not None:
                 pinned_payload["latest_depth_and_photometric_audit"] = {
@@ -807,8 +851,33 @@ def run_rgbd_mcp_real2sim(
                         seen_fc = False
                         delta_chars = 0
                         next_mark = 1200
-                        with cli.responses.stream(**stream_kwargs) as st:
-                            for ev in st:
+                        try:
+                            with cli.responses.stream(**stream_kwargs) as st:
+                                for ev in st:
+                                    ev_t = getattr(ev, "type", "")
+                                    if ev_t == "response.created" and not seen_created:
+                                        seen_created = True
+                                        print(f"  [SSE] created (+{time.perf_counter() - t_call:.1f}s)", flush=True)
+                                    elif "reasoning" in ev_t and not seen_reason:
+                                        seen_reason = True
+                                        print(f"  [SSE] reasoning (+{time.perf_counter() - t_call:.1f}s)", flush=True)
+                                    elif ev_t == "response.function_call_arguments.delta":
+                                        if not seen_fc:
+                                            seen_fc = True
+                                            print(f"  [SSE] streaming tool args (+{time.perf_counter() - t_call:.1f}s)", flush=True)
+                                        delta_chars += len(getattr(ev, "delta", "") or "")
+                                        if delta_chars >= next_mark:
+                                            print(f"  [SSE] tool args {delta_chars} chars (+{time.perf_counter() - t_call:.1f}s)", flush=True)
+                                            next_mark += 1500
+                                    elif "error" in ev_t or "failed" in ev_t:
+                                        print(f"  [STREAM EVENT] {ev_t}: {ev}", flush=True)
+                                resp = st.get_final_response()
+                        except RuntimeError as sse_exc:
+                            if "response.created" not in str(sse_exc):
+                                raise
+                            print("  [SSE] custom pre-created event detected; switching to raw SSE stream...", flush=True)
+                            raw_st = cli.responses.create(stream=True, **stream_kwargs)
+                            for ev in raw_st:
                                 ev_t = getattr(ev, "type", "")
                                 if ev_t == "response.created" and not seen_created:
                                     seen_created = True
@@ -824,9 +893,10 @@ def run_rgbd_mcp_real2sim(
                                     if delta_chars >= next_mark:
                                         print(f"  [SSE] tool args {delta_chars} chars (+{time.perf_counter() - t_call:.1f}s)", flush=True)
                                         next_mark += 1500
-                                elif "error" in ev_t or "failed" in ev_t:
-                                    print(f"  [STREAM EVENT] {ev_t}: {ev}", flush=True)
-                            resp = st.get_final_response()
+                                elif ev_t == "response.completed" and getattr(ev, "response", None) is not None:
+                                    resp = ev.response
+                            if resp is None:
+                                raise RuntimeError("Raw SSE stream ended without response.completed")
                         break
                     except Exception as exc:
                         print(f"  [WARN] Stream retry {retry + 1}/3: {exc}", flush=True)
@@ -976,10 +1046,13 @@ def run_rgbd_mcp_real2sim(
                         audit_rejections += 1
                     print(
                         f"    [audit] passed={t_res.get('passed')} meshes={t_res.get('mesh_count')} groups={t_res.get('group_count')} "
-                        f"col={t_res.get('collision_count')} below={t_res.get('below_floor_count')} float={t_res.get('floating_count')}",
+                        f"col={t_res.get('collision_count')} below={t_res.get('below_floor_count')} "
+                        f"float={t_res.get('floating_count')} disc={t_res.get('disconnected_group_count', 0)}",
                         flush=True,
                     )
-                    ledger_bits.append(f"audit(pass={t_res.get('passed')},col={t_res.get('collision_count')})")
+                    ledger_bits.append(
+                        f"audit(pass={t_res.get('passed')},col={t_res.get('collision_count')},disc={t_res.get('disconnected_group_count', 0)})"
+                    )
 
                 elif fc.name == "render_preview_and_depth_audit":
                     tag = str(fargs.get("tag") or f"t{turn:02d}")

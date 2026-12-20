@@ -1,8 +1,10 @@
 # Real2Sim Agent Harness (V2)
 
-> **从真实 RGB-D 传感器到可执行物理仿真与 7-DOF 机械臂零样本抓取的工程化 Agent Harness 底座**
+> **从真实 RGB-D 传感器到可执行物理仿真与 7-DOF 机械臂抓取的工程化 Agent Harness 底座**
 >
-> 深度对齐 **[Gym-Anything](https://gym-anything.github.io/robotics/)**（Creation-Audit 闭环与抗奖励作弊）与 **[Real2SimLab](https://github.com/Real2SimHub/Real2SimLab)**（不可变冻结交付与客观记分卡），全程坚持 **零人工写坐标 · 零 GT 3D 框 · 零人工改生成脚本**。
+> **在线 1080p 全链路演示视频（00:38）**：[https://439684.xyz/v/hb3df5un](https://439684.xyz/v/hb3df5un)
+>
+> 对齐 **[Gym-Anything](https://gym-anything.github.io/robotics/)**（Creation-Audit 闭环与抗奖励作弊）与 **[Real2SimLab](https://github.com/Real2SimHub/Real2SimLab)**（不可变冻结交付与客观记分卡），全程坚持 **零人工写坐标 · 零 GT 3D 框 · 零人工改生成脚本**。
 
 ---
 
@@ -27,23 +29,23 @@ flowchart LR
 
 测试场景采用 **Apple ARKitScenes** 真实 iPad Pro RGB + LiDAR 会议室实拍帧（`40753679_6792.114`，`gt_3d_boxes_used = false`，3D→2D 相机重投影自检最大误差 `0.000 px / 0.000 mm`）。
 
-| 客观评测维度 | 历史 V1 基线 (`rgbd_mcp_real2sim`) | **V2 路线 A 冻结交付 (`runs/route_a_v1`)** | 说明 |
-| :--- | :---: | :---: | :--- |
-| **硬几何与物理着地审计 (Gate A)** | FAIL（1 处穿模） | **PASS（164 网格 / 15 组 / 0 穿模 / 0 穿地 / 0 悬空）** | 世界空间 `BVHTree` 三角级碰撞 + 落地家具着地铁律 |
-| **主结构面中位深度偏差 (Gate B)** | 未单独锁定 | **最大 `0.19 cm`**（后墙 `0.0cm` · 地板 `+0.1cm` · 主桌面 `-0.19cm`） | 4cm 滑窗直方图主峰估计，抗椅子遮挡干扰 |
-| **Ray-cast Z-Depth 覆盖率** | 98.83% | **100.0%** | 自动封合墙角细缝，零黑洞 |
-| **全局 LiDAR 深度 MAE / `<20cm`** | 21.47 cm / 77.5% | **17.45 cm / 79.7%**（过程最优 16.89 cm） | 深度残差仅作参考，拒绝缩小被遮挡家具作弊 |
-| **Cycles RGB SSIM** | 0.5943 | **0.6203** | RTX 4060 OPTIX + AgX + CC0 Poly Haven PBR |
-| **桌面可抓取刚体 (Gate C)** | 3 个 | **4 个**（`manip_cup` 1.4cm / `notepad` 2.2cm / `phone` 7.2cm / `sanitizer`） | 全部合并单网格、与桌面齐平 |
-| **在线 Prompt Cache 实测命中** | 未采集 | **244,318 / 698,008 tokens（总计 35.0%，Turn 3–4 达 100.0%）** | Codex 风格静态前缀 + `prompt_cache_key` |
-| **MuJoCo 2.0s 静态重力沉降门禁** | 未审计 | **PASS（最大漂移 `0.000 mm` · 最大倾角 `0.000°`）** | 9.81 m/s² 重力下 1,000 步静置验证 |
-| **Live GPT-6.3 7-DOF Franka 抓取** | 未在实拍房验证 | **一次零样本成功（`attempts = 1` · 落点误差 `1.3 cm`）** | 8 方位无障底座选址（零穿椅）、最大穿透 `0.369 mm` |
-| **约束不变数字表亲 (OpenUSD)** | 未批量扩增 | **4 / 4 导出 `.usda`（最小物体间距 `28.9–32.9 cm`，零碰撞）** | 绕包围盒中心旋转并锁定桌面接触 |
-| **自动化测试金字塔 (L0–L2, `$0`)** | 13 项 | **36 / 36 `pytest` 全绿** | 零 API 费用覆盖逻辑、引擎契约、Mock 全链路与前端安全 |
+| 客观评测维度 | V1 基线 | V2 (`route_a_v1`) | **V2.1 连通性硬门禁 (`route_a_v2`)** | 说明 |
+| :--- | :---: | :---: | :---: | :--- |
+| **硬几何与结构连通性 (Gate A)** | FAIL (1 穿模) | 0 穿模（3 椅脱节） | **PASS（163 网格 / 0 穿模 / 0 悬空 / 0 脱节）** | 世界空间 `BVHTree` 碰撞 + 组内 3D 连通分量硬门禁（接缝 ≤1.2cm） |
+| **主结构面中位偏差 (Gate B)** | 未锁定 | 0.19 cm | **`0.16 cm`**（墙 `-0.03` · 地 `+0.12` · 桌 `-0.16`） | 4cm 滑窗直方图主峰锁定，抗椅子遮挡 |
+| **Ray-cast Z-Depth 覆盖率** | 98.83% | 100.0% | **100.0%** | 自动封合墙角细缝，零黑洞 |
+| **全局 LiDAR 深度 MAE / `<20cm`** | 21.47 cm / 77.5% | 17.45 cm / 79.7% | **`12.19 cm / 85.0%`**（`<10cm` 达 77.9%） | 完整重构一体连通人体工学椅后误差大幅下降 |
+| **Cycles RGB SSIM** | 0.5943 | 0.6203 | **`0.6606`** | RTX 4060 OPTIX + AgX + CC0 Poly Haven PBR |
+| **独立无状态 VLM Auditor** | 无 | 6.5/10 返工 | **`9.4 / 10` 通过（0 严重缺陷）** | 零 Creator 历史隔离审查 |
+| **在线 Prompt Cache 实测** | 未采集 | 35.0%（峰值 100%） | **支持前缀缓存 + 非标准 SSE 自动兜底** | Codex 风格静态前缀 + `prompt_cache_key` |
+| **MuJoCo 2.0s 静态重力沉降** | 未审计 | 0.000 mm | **PASS（`0.000 mm` 漂移 / `0.000°` 倾角）** | 9.81 m/s² 重力下 1,000 步静置验证 |
+| **7-DOF Franka 抓取与跨表亲迁移** | 未验证 | 原场景 1.3 cm | **原场景 + 暖光数字表亲 `46.2 cm` 跨桌抓取（落点 `1.0 cm`）** | 复用同一 Python 策略、最大接触穿透 `0.029 mm`、零穿椅 |
+| **约束不变数字表亲 (OpenUSD)** | 未扩增 | 4 / 4 `.usda` | **4 / 4 `.usda`（最小物体间距 `28.3+ cm`，零碰撞）** | 绕包围盒中心旋转并锁定桌面接触 |
+| **自动化测试金字塔 (L0–L2, `$0`)** | 13 项 | 36 项 | **36 / 36 `pytest` 全绿** | 含组内 3D 连通性 L0/L1 契约测试与 Studio 安全测试 |
 
-### 1. 实拍 RGB-D vs 64spp Cycles 仿真与去吊顶 3D 俯视
+### 1. 实拍 RGB-D vs 64spp Cycles 仿真与去吊顶 3D 俯视（`route_a_v2`）
 
-| 2×2 视觉与 3D 深度残差诊断（覆盖 100%，MAE 17.45cm） | 去吊顶全局 3D 俯视（3 把成人比例办公椅 + 零穿模） |
+| 2×2 视觉与 3D 深度残差诊断（覆盖 100%，MAE 12.19cm，SSIM 0.661） | 去吊顶全局 3D 俯视（3 把完整连通网布办公椅 + 零穿模零脱节） |
 | :---: | :---: |
 | ![2x2 Diagnostic](assets/route_a_v1_diagnostic_2x2.png) | ![3D Overview](assets/route_a_v1_overview.png) |
 
@@ -58,11 +60,13 @@ flowchart LR
 | :---: | :---: |
 | ![Studio Visual Wipe](assets/studio_route_a_visual.png) | ![Studio Scorecard & Cache](assets/studio_route_a_scorecard.png) |
 
-### 3. MuJoCo 真实物理抓取（150 帧 Cycles OPTIX 回放）与 OpenUSD 数字表亲
+### 3. MuJoCo 接触力同步分屏、38mm 微距抓取、46.2 cm 跨布局迁移与 OpenUSD 数字表亲
 
-| Live GPT-6.3 指挥 7-DOF Franka 零样本抓取（`xy_err = 1.3 cm`，零穿椅） | 4 个约束不变的布局与光照 OpenUSD 数字表亲（`.usda`） |
+| MuJoCo 实时接触力分屏 + 38mm 夹爪微距 + 46.2 cm 跨表亲抓取 | 4 个约束不变的布局与光照 OpenUSD 数字表亲（`.usda`） |
 | :---: | :---: |
 | ![Franka 7-DOF Grasp](assets/route_a_v1_franka_grasp_grid.png) | ![OpenUSD Digital Cousins](assets/route_a_v1_digital_cousins_grid.png) |
+
+> 完整 38 秒 1080p 演示视频（含实拍卷帘、3D 房间自由环绕、MuJoCo 接触力同帧分屏、38mm 夹爪微距特写与 46.2 cm 跨布局抓取）：[https://439684.xyz/v/hb3df5un](https://439684.xyz/v/hb3df5un)
 
 ---
 
@@ -71,7 +75,7 @@ flowchart LR
 相比只报好看数字的 Demo，这个仓库最有价值的部分是**把真实跑出来的失败案例沉淀成了自动化硬门禁与回归单测**：
 
 1. **抗奖励作弊（Anti-Reward-Hacking）**：早期强制要求全局 `Depth MAE <= 14cm` 时，模型会为了刷低误差把被桌子遮挡的办公椅缩成 37cm 迷你小椅堆在垃圾桶上、把画面边缘裁切的玻璃门画成 20cm 细条、把浅橡木桌涂成荧光橙色迎合 `LAB b*`。重构后改为**主结构面（墙/地/桌）4cm 直方图主峰锁定（`≤6cm`）+ 落地家具直接接触 `Z=0` 铁律 + 遮挡/边界裁切显式先验标注 + Sim-Ready 独立无状态 Auditor**，彻底根除了这类投机行为。
-2. **物理常识与结构连续性约束**：M2 终版虽已 0 穿模，但人工目视仍发现局部细节违背日常物理常识（如电视下方两根悬空截断线缆、桌下不对称冗余桌腿与椅背边角凸起）；已在 Creator / Auditor 契约中固化结构连续性规则并纳入 L0 单测守卫。
+2. **组内 3D 结构连通性硬门禁（彻底根治“椅子扶手/靠背脱节”）**：`route_a_v1` 虽然通过了跨物体 0 穿模和着地铁律，但目视发现三把椅子的扶手柱和靠背板条各自悬空 `6.01 ~ 8.17 cm`——根因是旧版几何审计只查跨组碰撞、未查同一家具内部零件是否物理连通。我们在 `audit_scene_geometry` 中新增了基于 `BVHTree` 精确表面距离的**组内连通分量图门禁（要求所有多部件家具构成单一连通体、接缝 ≤ 1.2cm）**，同时明确组内榫卯嵌合 5–15mm 不计穿模、禁用散乱浮空板条，并写入 L0/L1 自动化测试。新门禁立刻精准检出旧场景全部 3 把脱节椅，驱动 AI 在 `route_a_v2` 中直接重构出带 Y 型腰背支架、封闭弧形外框、连续网布靠背、直插座垫 L 型扶手与自然垂落电视线缆的完整场景，MAE 从 `17.45 cm` 进一步降至 `12.19 cm`，独立 Auditor 给出 `9.4 / 10` 通过。
 3. **30 轮静默熔断复盘与防盲改守卫**：`route_a_v1` 在 Turn 16 被独立 Auditor 指出“垃圾桶不可见 + 左椅前突”后积极返工并把 MAE 从 19.61cm 压到 17.45cm，但 Turn 25–30 连续 6 轮只改代码未渲染复审，最终触发了宿主 30 轮静默安全熔断（`agent_self_terminated_approved: false`）。我们在不泄露轮次上限的前提下，新增了 `blind_edit_streak >= 2` 防盲改守卫，强制模型修改后必须渲染或复交审核。
 4. **物理桥接与数字表亲的真实 Bug 修复**：
    - 修复了桌面导出只认固定名称导致桌面刚体跌穿 298mm 的 Bug，并加入了 **MuJoCo 2.0s 静置沉降门禁（`<2mm`）**；
@@ -156,7 +160,8 @@ real2sim-agent-harness/
 │   ├── run_rgbd_mcp_real2sim.py     # Harness V2 建图 CLI
 │   ├── run_m3_physics_and_cousins.py# M3 沉降 + Franka 抓取 + 150 帧回放 + 数字表亲流水线
 │   ├── run_studio.py                # 启动 Real2Sim Studio
-│   └── build_v2_route_a_showcase.py # 40 秒 1080p 简体中文演示视频生成器
+│   ├── render_cinema_showcase_assets.py # 3D 环绕、38mm 微距、MuJoCo 接触力同步与跨表亲抓取渲染管线
+│   └── build_v2_route_a_showcase.py # 1080p 全屏演示视频合成脚本
 ├── tests/                           # 36 项 L0/L1/L2 + Studio 安全与供应商回归单测
 ├── data/rgbd_scenes/                # Apple ARKitScenes 实拍 RGB-D 传感器样本
 └── assets/                          # 精选实测配图（已轻量化，零隐私泄露）

@@ -64,8 +64,10 @@ def test_l0_prompt_hygiene_no_turn_cap_or_hardcoded_coords():
     ).lower()
     for leaked_budget in ("30-turn", "40-turn", "circuit-breaker", "circuit breaker", "max_turns", "/30", "/40"):
         assert leaked_budget not in combined, f"Prompt leaked turn-cap token '{leaked_budget}'!"
-    # 确保物理常识与结构连续性约束写入 Creator 与 Auditor 契约
-    assert "PHYSICAL COMMONSENSE & STRUCTURAL CONTINUITY" in CREATOR_SYSTEM_INSTRUCTIONS
+    # 确保物理常识与组内 3D 结构连通性硬门禁契约写入 Creator 与 Auditor
+    assert "PHYSICAL COMMONSENSE" in CREATOR_SYSTEM_INSTRUCTIONS
+    assert "STRUCTURAL CONNECTIVITY" in CREATOR_SYSTEM_INSTRUCTIONS
+    assert "disconnected_group_count == 0" in CREATOR_SYSTEM_INSTRUCTIONS
     assert "Continuous load-bearing supports" in CREATOR_SYSTEM_INSTRUCTIONS
     assert "Commonsense" in AUDITOR_SYSTEM_INSTRUCTIONS
     for hardcode in ("40753679", "1.824", "0.674", "0.7197", "nordic_living_room", "17.2mm", "1.85"):
@@ -153,9 +155,11 @@ def test_l0_exit_gate_logic_all_conditions():
     fails, manips = evaluate_exit_gates(good_geom, good_depth, cfg)
     assert fails == [] and len(manips) == 2
 
-    # Gate A failure (collision/floating)
+    # Gate A failure (collision/floating/disconnected intra-group sub-parts)
     bad_a = dict(good_geom, passed=False, floating_count=1)
     assert any("GATE_A" in f for f in evaluate_exit_gates(bad_a, good_depth, cfg)[0])
+    bad_disc = dict(good_geom, passed=False, disconnected_group_count=2)
+    assert any("disconnected_groups=2" in f for f in evaluate_exit_gates(bad_disc, good_depth, cfg)[0])
 
     # Gate B failures (coverage crack & plane bias > 6cm)
     bad_b_cov = dict(good_depth, depth_coverage_pct=98.2)
@@ -226,7 +230,33 @@ bpy.data.objects["chair_back__seat"].location = (2.0, 0.9, 0.2)
             step_label="fix_layout",
         )
         a2 = mcp.audit_scene_geometry()
-        assert a2["passed"] is True and a2["collision_count"] == 0 and a2["floating_count"] == 0
+        assert a2["passed"] is True and a2["collision_count"] == 0 and a2["floating_count"] == 0 and a2["disconnected_group_count"] == 0
+
+        # 验证组内 3D 结构连通性硬门禁：故意添加一个悬空 4cm 的椅扶手柱，必须被检出拦截！
+        mcp.execute_code(
+            """
+import bpy
+bpy.ops.mesh.primitive_cube_add(size=0.1, location=(2.0, 0.9, 0.49))
+bpy.context.active_object.name = "chair_back__arm_post"
+""",
+            step_label="detached_armrest",
+        )
+        a3 = mcp.audit_scene_geometry()
+        assert a3["passed"] is False
+        assert a3["disconnected_group_count"] == 1
+        assert a3["disconnected_groups"][0]["group"] == "chair_back"
+        assert a3["disconnected_groups"][0]["detached_components"][0]["nearest_gap_cm"] >= 3.5
+
+        # 修复：将扶手柱向下嵌合入座垫 1cm（组内榫卯嵌合不算跨组穿模，连通性必须 PASS）
+        mcp.execute_code(
+            """
+import bpy
+bpy.data.objects["chair_back__arm_post"].location.z = 0.44
+""",
+            step_label="joined_armrest",
+        )
+        a4 = mcp.audit_scene_geometry()
+        assert a4["passed"] is True and a4["collision_count"] == 0 and a4["disconnected_group_count"] == 0
 
 
 def test_l1_blender_mcp_plane_depth_lab_overview_and_rollback(tmp_path: Path):

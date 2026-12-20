@@ -348,10 +348,10 @@ def _build_living_room_franka_xml(
             ("pos_x", [tcx + hx + 0.19, tcy, z_top - 0.03], True),
             ("neg_y", [tcx, tcy - hy - 0.19, z_top - 0.03], True),
             ("pos_y", [tcx, tcy + hy + 0.19, z_top - 0.03], True),
-            ("corner_px_ny", [tcx + hx + 0.12, tcy - hy - 0.12, z_top - 0.03], False),
-            ("corner_nx_ny", [tcx - hx - 0.12, tcy - hy - 0.12, z_top - 0.03], False),
-            ("corner_px_py", [tcx + hx + 0.12, tcy + hy + 0.12, z_top - 0.03], False),
-            ("corner_nx_py", [tcx - hx - 0.12, tcy + hy + 0.12, z_top - 0.03], False),
+            ("corner_px_ny", [tcx + hx + 0.088, tcy - hy - 0.088, z_top - 0.03], False),
+            ("corner_nx_ny", [tcx - hx - 0.088, tcy - hy - 0.088, z_top - 0.03], False),
+            ("corner_px_py", [tcx + hx + 0.088, tcy + hy + 0.088, z_top - 0.03], False),
+            ("corner_nx_py", [tcx - hx - 0.088, tcy + hy + 0.088, z_top - 0.03], False),
         ]
         candidates = []
         for sid, rpos, is_cardinal in raw_spots:

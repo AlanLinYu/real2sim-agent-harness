@@ -608,9 +608,10 @@ def must_touch_floor(group_name):
 
 meshes = [o for o in scene.objects if o.type == 'MESH' and not o.hide_render and o.data and len(o.data.polygons) > 0]
 
-# 构建每个物体的世界坐标 AABB 与精确 BVHTree
+# 构建每个物体的世界坐标 AABB、精确 BVHTree 与表面采样点（用于组内结构连通性审计）
 obj_info = []
 group_bounds = {{}}
+group_items = {{}}
 for o in meshes:
     eval_obj = o.evaluated_get(depsgraph)
     corners = [o.matrix_world @ Vector(b) for b in o.bound_box]
@@ -621,8 +622,14 @@ for o in meshes:
     bm.from_object(eval_obj, depsgraph)
     bmesh.ops.transform(bm, matrix=o.matrix_world, verts=bm.verts)
     bvh = BVHTree.FromBMesh(bm, epsilon=0.0005)
+    # 采样世界坐标顶点与面心（上限 240 点）用于毫秒级精确表面间距测算
+    raw_pts = [v.co.copy() for v in bm.verts] + [f.calc_center_median().copy() for f in bm.faces]
+    step_p = max(1, len(raw_pts) // 240)
+    sample_pts = raw_pts[::step_p] if raw_pts else [(bmin + bmax) * 0.5]
     bm.free()
-    obj_info.append({{"obj": o, "name": o.name, "group": grp, "bmin": bmin, "bmax": bmax, "bvh": bvh}})
+    item = {{"obj": o, "name": o.name, "group": grp, "bmin": bmin, "bmax": bmax, "bvh": bvh, "pts": sample_pts}}
+    obj_info.append(item)
+    group_items.setdefault(grp, []).append(item)
     if grp not in group_bounds:
         group_bounds[grp] = [bmin.copy(), bmax.copy(), [o.name]]
     else:
@@ -718,7 +725,96 @@ for grp, (bmin, bmax, parts) in sorted(group_bounds.items()):
         if not supported:
             floating.append({{"group": grp, "z_min_m": round(bmin.z, 4)}})
 
-# 3. 锁定相机完整性检查
+# 3. 组内 3D 结构连通性图审计（硬门禁：严禁扶手、椅背板条、桌腿等部件悬空脱节！）
+CONNECT_TOL = 0.012  # 1.2cm 最大接缝容差；正常家具拼接应物理相接或嵌合 5~15mm
+disconnected_groups = []
+
+def _aabb_gap(a, b):
+    gx = max(0.0, max(a["bmin"].x - b["bmax"].x, b["bmin"].x - a["bmax"].x))
+    gy = max(0.0, max(a["bmin"].y - b["bmax"].y, b["bmin"].y - a["bmax"].y))
+    gz = max(0.0, max(a["bmin"].z - b["bmax"].z, b["bmin"].z - a["bmax"].z))
+    return (gx * gx + gy * gy + gz * gz) ** 0.5
+
+def _mesh_surface_dist(a, b, cap=CONNECT_TOL):
+    # 若三角网格直接相交/嵌合，距离为 0（物理稳固拼接）
+    if a["bvh"].overlap(b["bvh"]):
+        return 0.0
+    best = 999.0
+    for p in a["pts"]:
+        _, _, _, d = b["bvh"].find_nearest(p)
+        if d is not None and d < best:
+            best = d
+            if best <= cap:
+                return best
+    for p in b["pts"]:
+        _, _, _, d = a["bvh"].find_nearest(p)
+        if d is not None and d < best:
+            best = d
+            if best <= cap:
+                return best
+    return best
+
+for grp, items in sorted(group_items.items()):
+    if is_arch(grp) or len(items) < 2:
+        continue
+    n_p = len(items)
+    adj = [[] for _ in range(n_p)]
+    for i in range(n_p):
+        for j in range(i + 1, n_p):
+            if _aabb_gap(items[i], items[j]) > CONNECT_TOL + 0.004:
+                continue
+            if _mesh_surface_dist(items[i], items[j], cap=CONNECT_TOL) <= CONNECT_TOL:
+                adj[i].append(j)
+                adj[j].append(i)
+    # BFS 求连通分量
+    seen = [False] * n_p
+    comps = []
+    for i in range(n_p):
+        if seen[i]:
+            continue
+        q = [i]
+        seen[i] = True
+        comp = []
+        while q:
+            cur = q.pop()
+            comp.append(cur)
+            for nb in adj[cur]:
+                if not seen[nb]:
+                    seen[nb] = True
+                    q.append(nb)
+        comps.append(comp)
+    if len(comps) > 1:
+        # 主体分量优先按“包含最低着地底面 + 零件数最多”排序
+        comps.sort(key=lambda c: (-len(c), min(items[idx]["bmin"].z for idx in c)))
+        main_comp = comps[0]
+        detached_info = []
+        for dc in comps[1:8]:
+            best_gap = 999.0
+            best_main_name = items[main_comp[0]]["name"]
+            for di in dc:
+                for mi in main_comp:
+                    g_est = _aabb_gap(items[di], items[mi])
+                    if g_est < best_gap:
+                        # 精细计算网格表面真实空隙
+                        d_real = _mesh_surface_dist(items[di], items[mi], cap=0.0)
+                        if d_real < best_gap:
+                            best_gap = d_real
+                            best_main_name = items[mi]["name"]
+            detached_info.append({{
+                "parts": [items[idx]["name"] for idx in dc[:6]],
+                "part_count": len(dc),
+                "nearest_gap_cm": round(best_gap * 100.0, 2),
+                "nearest_main_part": best_main_name,
+            }})
+        disconnected_groups.append({{
+            "group": grp,
+            "total_parts": n_p,
+            "num_components": len(comps),
+            "main_component_parts": len(main_comp),
+            "detached_components": detached_info,
+        }})
+
+# 4. 锁定相机完整性检查
 cam_ok = True
 cam_error = None
 if EXPECTED_CAM is not None:
@@ -743,9 +839,17 @@ out = {{
     "below_floor": below_floor,
     "floating_count": len(floating),
     "floating": floating,
+    "disconnected_group_count": len(disconnected_groups),
+    "disconnected_groups": disconnected_groups,
     "camera_locked_ok": cam_ok,
     "camera_error": cam_error,
-    "passed": (len(collisions) == 0 and len(below_floor) == 0 and len(floating) == 0 and cam_ok),
+    "passed": (
+        len(collisions) == 0
+        and len(below_floor) == 0
+        and len(floating) == 0
+        and len(disconnected_groups) == 0
+        and cam_ok
+    ),
     "groups": group_summaries,
 }}
 print("__AUDIT_JSON__" + json.dumps(out))

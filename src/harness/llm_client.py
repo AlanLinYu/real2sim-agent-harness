@@ -172,18 +172,36 @@ class MultimodalLLMClient:
                 img_url = (item.get("image_url") or {}).get("url")
                 if img_url:
                     resp_content.append({"type": "input_image", "image_url": img_url})
+            resp_kwargs: Dict[str, Any] = {
+                "model": self.model,
+                "instructions": sys_prompt,
+                "reasoning": {"effort": self.reasoning_effort, "summary": "auto"},
+                "max_output_tokens": 16384,
+                "input": [{"role": "user", "content": resp_content}],
+            }
             try:
-                with self._client.responses.stream(
-                    model=self.model,
-                    instructions=sys_prompt,
-                    reasoning={"effort": self.reasoning_effort, "summary": "auto"},
-                    max_output_tokens=16384,
-                    input=[{"role": "user", "content": resp_content}],
-                ) as st:
-                    for _ in st:
-                        pass
-                    final_resp = st.get_final_response()
-                raw = final_resp.output_text or ""
+                final_resp = None
+                try:
+                    with self._client.responses.stream(**resp_kwargs) as st:
+                        for _ in st:
+                            pass
+                        final_resp = st.get_final_response()
+                except RuntimeError as sse_exc:
+                    if "response.created" not in str(sse_exc):
+                        raise
+                    raw_st = self._client.responses.create(stream=True, **resp_kwargs)
+                    for ev in raw_st:
+                        if getattr(ev, "type", "") == "response.completed" and getattr(ev, "response", None) is not None:
+                            final_resp = ev.response
+                raw = (getattr(final_resp, "output_text", None) or "") if final_resp is not None else ""
+                if not raw.strip() and final_resp is not None:
+                    parts: List[str] = []
+                    for item in getattr(final_resp, "output", None) or []:
+                        for c in getattr(item, "content", None) or []:
+                            t = getattr(c, "text", None)
+                            if t:
+                                parts.append(str(t))
+                    raw = "\n".join(parts)
                 if raw.strip():
                     reasoning, code = self._parse_response(raw)
                     return reasoning, code, None
